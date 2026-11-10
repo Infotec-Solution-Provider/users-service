@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const bridge = vi.hoisted(() => ({ executeQuery: vi.fn(), revokeUserSessions: vi.fn() }));
 vi.mock("../src/services/instances.service", () => ({ default: bridge }));
 vi.mock("../src/services/auth.service", () => ({ default: {
-  recoverSessionData: async (instance: string) => ({ instance, userId: 6, sectorId: 1, role: "ADMIN", name: "Fixture operator" }),
+  recoverSessionData: async (token: string) => ({ instance: Buffer.from(token, "base64url").toString("utf8"), userId: 6, sectorId: 1, role: "ADMIN", name: "Fixture operator" }),
   revokeUserSessions: bridge.revokeUserSessions,
 } }));
 
@@ -45,7 +45,7 @@ async function get(path: string, instance = "odim", options: RequestInit = {}) {
     app.use((error: Error & { status?: number }, _req: express.Request, res: express.Response, _next: express.NextFunction) => res.status(error.status || 500).json({ message: error.message }));
     server = app.listen(0);
   }
-  return fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api${path}`, { ...options, headers: { Authorization: `Bearer ${instance}`, "Content-Type": "application/json" } });
+  return fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api${path}`, { ...options, headers: { Authorization: `Bearer ${Buffer.from(instance, "utf8").toString("base64url")}`, "Content-Type": "application/json" } });
 }
 const directorySql = () => bridge.executeQuery.mock.calls.filter(call => !String(call[1]).includes("information_schema.COLUMNS"));
 
@@ -100,6 +100,7 @@ describe("Odim directory capability cache", () => {
     resolve([]);
     expect(await Promise.all([first, alias])).toEqual([false, false]);
     expect(await capabilities.requiresVisibilityFilter("Odim")).toBe(false);
+    expect(await capabilities.requiresVisibilityFilter(" ODIM ")).toBe(false);
     expect(await capabilities.requiresVisibilityFilter("tenant-other")).toBe(true);
     expect(query).toHaveBeenCalledTimes(1);
     now = 15_000;
@@ -119,7 +120,7 @@ describe("Odim directory capability cache", () => {
 });
 
 describe("Odim HTTP directory secret redaction", () => {
-  it.each(["odim", "ODIM", "Odim"])("redacts list and individual directory responses for %s", async instance => {
+  it.each(["odim", "ODIM", "Odim", "odim ", " ODIM "])("redacts list and individual directory responses for %s", async instance => {
     const list = await get("/users", instance);
     expect(list.status).toBe(200);
     const listed = (await list.json() as { data: Record<string, unknown>[] }).data[0]!;
@@ -143,11 +144,11 @@ describe("Odim HTTP directory secret redaction", () => {
 
 describe("Odim legacy edit form password round-trip", () => {
   const unchanged = "__INPULSE_ODIM_PASSWORD_UNCHANGED__";
-  it("edits the name from a redacted directory draft without writing or revoking the password", async () => {
-    const listed = (await (await get("/users")).json() as { data: Record<string, unknown>[] }).data[0]!;
+  it.each(["odim", "ODIM "])("edits %s from a redacted draft without writing or revoking the password", async instance => {
+    const listed = (await (await get("/users", instance)).json() as { data: Record<string, unknown>[] }).data[0]!;
     bridge.executeQuery.mockClear();
     const draft = { NOME: "Edited fixture name", LOGIN: listed.LOGIN, NIVEL: listed.NIVEL, ATIVO: listed.ATIVO, SENHA: listed.SENHA };
-    const response = await get("/users/6", "odim", { method: "PATCH", body: JSON.stringify(draft) });
+    const response = await get("/users/6", instance, { method: "PATCH", body: JSON.stringify(draft) });
     expect(response.status).toBe(200);
     const writes = bridge.executeQuery.mock.calls.filter(call => /^UPDATE /i.test(String(call[1])));
     expect(writes).toHaveLength(1); expect(writes[0]?.[1]).toContain("NOME = ?");
@@ -162,8 +163,8 @@ describe("Odim legacy edit form password round-trip", () => {
     expect(response.status).toBe(200); expect(bridge.executeQuery).not.toHaveBeenCalled();
     expect(bridge.revokeUserSessions).not.toHaveBeenCalled();
   });
-  it.each(["SENHA", "senha"])("rejects the reserved %s value on creation before any SQL", async key => {
-    const response = await get("/users", "odim", { method: "POST", body: JSON.stringify({ LOGIN: "fixture-new", [key]: unchanged }) });
+  it.each([["odim", "SENHA"], ["ODIM ", "senha"]])("rejects %s reserved %s on creation before SQL", async (instance, key) => {
+    const response = await get("/users", instance, { method: "POST", body: JSON.stringify({ LOGIN: "fixture-new", [key]: unchanged }) });
     expect(response.status).toBe(400); expect(bridge.executeQuery).not.toHaveBeenCalled();
   });
   it("still writes an explicit new password and revokes sessions", async () => {

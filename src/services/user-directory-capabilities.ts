@@ -16,7 +16,7 @@ export class UserDirectoryCapabilities {
 
   public async requiresVisibilityFilter(instance: string): Promise<boolean> {
     // Preserve the deployed contract for all other tenants without another SQL call.
-    const tenant = instance.toLowerCase();
+    const tenant = instance.trim().toLowerCase();
     if (tenant !== "odim") return true;
     const cached = this.cache.get(tenant);
     if (cached && "pending" in cached) return cached.pending;
