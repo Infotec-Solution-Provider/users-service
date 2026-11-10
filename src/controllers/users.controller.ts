@@ -1,3 +1,4 @@
+import { directoryPasswordProvided, directoryUser, directoryUserUpdate, rejectReservedDirectoryPassword } from "../utils/user-directory-user";
 import { Request, Response, Router } from "express";
 
 import usersService from "../services/users.service";
@@ -93,7 +94,7 @@ class UsersController {
 
 		const { data, page } = await usersService.getUsers(req.session.instance, filters);
 
-		return res.status(200).json({ message: "succesfully listed users", data: data.map(publicUser), page });
+		return res.status(200).json({ message: "succesfully listed users", data: data.map(user => directoryUser(req.session.instance, publicUser(user))), page });
 	}
 
 	private async getUserById(req: Request, res: Response): Promise<Response> {
@@ -110,6 +111,7 @@ class UsersController {
 	}
 
 	private async create(req: Request, res: Response): Promise<Response> {
+		rejectReservedDirectoryPassword(req.session.instance, req.body);
 		const createdUser = await registration.create(req.session, req.body);
 
 		return res.status(201).json({ message: "succesful created user", data: createdUser.record });
@@ -119,12 +121,13 @@ class UsersController {
 		const instance = req.session.instance;
 		const userId = +req.params["userId"]!;
 
-		await usersService.update(instance, userId, req.body);
-		if (req.body?.SENHA !== undefined || requestsDeactivation(req.body)) {
+		const update = directoryUserUpdate(instance, req.body);
+		await usersService.update(instance, userId, update);
+		if (directoryPasswordProvided(instance, update) || requestsDeactivation(update)) {
 			await authService.revokeUserSessions(instance, userId);
 		}
 
-		return res.status(200).json({ message: "succesful updated user", data: publicUser(await usersService.getById(instance, userId)) });
+		return res.status(200).json({ message: "succesful updated user", data: directoryUser(instance, publicUser(await usersService.getById(instance, userId))) });
 	}
 
 	private async deactivate(req: Request, res: Response): Promise<Response> {

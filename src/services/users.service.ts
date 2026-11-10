@@ -1,5 +1,6 @@
 import { User } from "@in.pulse-crm/sdk";
 import UsersClient from "./instances.service";
+import directoryCapabilities from "./user-directory-capabilities";
 import QueryBuilder from "../utils/query-builder";
 import knex from "knex";
 import { createHash } from "crypto";
@@ -505,8 +506,10 @@ class UsersService {
       client: "mysql2",
     }).from("operadores");
 
-    dataQuery.where("DESATIVAR_EXIBICAO_WHATS", false);
-    countQuery.where("DESATIVAR_EXIBICAO_WHATS", false);
+    if (await directoryCapabilities.requiresVisibilityFilter(instance)) {
+      dataQuery.where("DESATIVAR_EXIBICAO_WHATS", false);
+      countQuery.where("DESATIVAR_EXIBICAO_WHATS", false);
+    }
 
     if (filters.CODIGO) {
       countQuery.where("CODIGO", String(filters.CODIGO));

@@ -1,0 +1,11 @@
+# Odim directory access compatibility
+
+This patch starts from production `0b144e0d71bfebbb90329079034d16de816370d3`. The Odim CRM has no `operadores.DESATIVAR_EXIBICAO_WHATS`; the deployed directory queried it unconditionally and failed before returning users.
+
+Only Odim checks `information_schema.COLUMNS` before the directory list. A successful capability result is cached for15seconds by canonical tenant, with concurrent requests sharing one read. When absent, both count/data queries omit that predicate; when present, both retain `WHERE DESATIVAR_EXIBICAO_WHATS=false`. Existing ATIVO/NIVEL/SETOR and other filters remain in place. SQL failures/malformed metadata fail closed and are not cached. Other tenants keep the deployed predicate and perform no new capability query. No DDL, operator updates or activation are part of the capability path.
+
+Odim `GET /users` and `GET /users/:id` remove password, token and SIP/API key fields. The primary SENHA field contains reserved marker `__INPULSE_ODIM_PASSWORD_UNCHANGED__`, because the deployed frontend edit form requires and sends a nonempty password. Odim PATCH omits that exact marker before SQL and session-revocation checks; an unchanged-password name edit does not reset a password or revoke sessions. A marker-only PATCH is a no-op. Odim POST rejects the marker before any SQL. Explicit new passwords still update/revoke as before, including case aliases of the MySQL password column. Other tenants and the own-user login/refresh response contracts retain their production behavior.
+
+Validation uses synthetic SQL/HTTP fixtures: missing/existing capability, count/data predicates, existing filters, tenant/case isolation, cache expiry/concurrency, fail-closed metadata errors, list/detail redaction, legacy form round-trip, marker-only edit, reserved create rejection and explicit password revocation. The base authentication/WebRTC suites also run. The build uses Linux x64 Node22.14.0 and the original package-lock (SDK2.6.0/utils1.3.0); package and lockfiles are not changed.
+
+This service patch is one prerequisite for basic Odim access. The coordinator separately owns catalog routing and WhatsApp/socket access isolation. It does not migrate history/files, activate a channel, publish the new frontend, change CRM operators or perform a cutover.
