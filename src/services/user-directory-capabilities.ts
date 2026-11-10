@@ -1,5 +1,6 @@
 import { InternalServerError } from "@rgranatodutra/http-errors";
 import instancesService from "./instances.service";
+import { isOdimDirectoryTenant } from "../utils/user-directory-user";
 
 type Query = (instance: string, sql: string, parameters: unknown[]) => Promise<unknown>;
 type Capability = { exists: boolean; expiresAt: number } | { pending: Promise<boolean> };
@@ -16,8 +17,8 @@ export class UserDirectoryCapabilities {
 
   public async requiresVisibilityFilter(instance: string): Promise<boolean> {
     // Preserve the deployed contract for all other tenants without another SQL call.
-    const tenant = instance.trim().toLowerCase();
-    if (tenant !== "odim") return true;
+    if (!isOdimDirectoryTenant(instance)) return true;
+    const tenant = "odim";
     const cached = this.cache.get(tenant);
     if (cached && "pending" in cached) return cached.pending;
     if (cached && "exists" in cached && cached.expiresAt > this.now()) return cached.exists;

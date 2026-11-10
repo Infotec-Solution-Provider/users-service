@@ -101,7 +101,9 @@ describe("Odim directory capability cache", () => {
     expect(await Promise.all([first, alias])).toEqual([false, false]);
     expect(await capabilities.requiresVisibilityFilter("Odim")).toBe(false);
     expect(await capabilities.requiresVisibilityFilter(" ODIM ")).toBe(false);
+    for (const alias of ["ódim", "ｏｄｉｍ", "o\u200ddim"]) expect(await capabilities.requiresVisibilityFilter(alias)).toBe(false);
     expect(await capabilities.requiresVisibilityFilter("tenant-other")).toBe(true);
+    for (const other of ["ødim", "ođim", "odım"]) expect(await capabilities.requiresVisibilityFilter(other)).toBe(true);
     expect(query).toHaveBeenCalledTimes(1);
     now = 15_000;
     query.mockResolvedValueOnce([{ COLUMN_NAME: "DESATIVAR_EXIBICAO_WHATS" }]);
@@ -120,7 +122,7 @@ describe("Odim directory capability cache", () => {
 });
 
 describe("Odim HTTP directory secret redaction", () => {
-  it.each(["odim", "ODIM", "Odim", "odim ", " ODIM "])("redacts list and individual directory responses for %s", async instance => {
+  it.each(["odim", "ODIM", "Odim", "odim ", " ODIM ", "ódim", "ｏｄｉｍ", "o\u200ddim"])("redacts list and individual directory responses for %s", async instance => {
     const list = await get("/users", instance);
     expect(list.status).toBe(200);
     const listed = (await list.json() as { data: Record<string, unknown>[] }).data[0]!;
@@ -134,17 +136,17 @@ describe("Odim HTTP directory secret redaction", () => {
     }
     expect(fixtureUser.SENHA).toBe("fixture-password");
   });
-  it("keeps every existing directory response field for other tenants", async () => {
-    const list = await get("/users", "tenant-other");
+  it.each(["tenant-other", "ødim", "ođim", "odım"])("keeps existing directory fields for distinct tenant %s", async instance => {
+    const list = await get("/users", instance);
     expect((await list.json() as { data: unknown[] }).data[0]).toEqual(fixtureUser);
-    const individual = await get("/users/6", "tenant-other");
+    const individual = await get("/users/6", instance);
     expect((await individual.json() as { data: unknown }).data).toEqual(fixtureUser);
   });
 });
 
 describe("Odim legacy edit form password round-trip", () => {
   const unchanged = "__INPULSE_ODIM_PASSWORD_UNCHANGED__";
-  it.each(["odim", "ODIM "])("edits %s from a redacted draft without writing or revoking the password", async instance => {
+  it.each(["odim", "ODIM ", "ódim", "ｏｄｉｍ", "o\u200ddim"])("edits %s from a redacted draft without writing or revoking the password", async instance => {
     const listed = (await (await get("/users", instance)).json() as { data: Record<string, unknown>[] }).data[0]!;
     bridge.executeQuery.mockClear();
     const draft = { NOME: "Edited fixture name", LOGIN: listed.LOGIN, NIVEL: listed.NIVEL, ATIVO: listed.ATIVO, SENHA: listed.SENHA };
@@ -163,7 +165,7 @@ describe("Odim legacy edit form password round-trip", () => {
     expect(response.status).toBe(200); expect(bridge.executeQuery).not.toHaveBeenCalled();
     expect(bridge.revokeUserSessions).not.toHaveBeenCalled();
   });
-  it.each([["odim", "SENHA"], ["ODIM ", "senha"]])("rejects %s reserved %s on creation before SQL", async (instance, key) => {
+  it.each([["odim", "SENHA"], ["ODIM ", "senha"], ["ódim", "SENHA"], ["ｏｄｉｍ", "SENHA"], ["o\u200ddim", "SENHA"]])("rejects %s reserved %s on creation before SQL", async (instance, key) => {
     const response = await get("/users", instance, { method: "POST", body: JSON.stringify({ LOGIN: "fixture-new", [key]: unchanged }) });
     expect(response.status).toBe(400); expect(bridge.executeQuery).not.toHaveBeenCalled();
   });
