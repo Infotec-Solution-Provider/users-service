@@ -11,10 +11,14 @@ import webrtcRouter from "./controllers/webrtc.controller";
 import crmParameterSettingsRouter from "./controllers/crm-parameter-settings.controller";
 import crmCatalogsRouter from "./controllers/crm-catalogs.controller";
 import userRegistrationRouter from "./controllers/user-registration.controller";
+import adminAuthorizationRouter from "./admin/authorization";
+import { createAdminRouter } from "./admin/router";
+import { adminParserError } from "./admin/parser-error";
 dotenv.config();
 
 const app = express();
 
+app.use("/api/internal/admin", express.json({ limit: "1mb" }));
 app.use(express.json());
 const allowedOrigins = new Set(
   (process.env["AUTH_ALLOWED_ORIGINS"] || "http://localhost:3000,https://inpulse.infotecrs.inf.br")
@@ -37,6 +41,9 @@ app.use("/api", webrtcRouter);
 app.use("/api", crmParameterSettingsRouter);
 app.use("/api", crmCatalogsRouter);
 app.use("/api", userRegistrationRouter);
+app.use("/api", adminAuthorizationRouter);
+app.use("/api", createAdminRouter());
+app.use(adminParserError);
 
 app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
   if (req.path.startsWith("/api/crm/") && err && typeof err === "object" && "type" in err && err.type === "entity.parse.failed") {
