@@ -24,7 +24,7 @@ function gatewayConnection(settings: WebrtcSettings, instance: string, userId: n
     throw new InternalServerError("O gateway de telefonia não está disponível para esta instância. Contate o responsável pelo sistema.");
   }
   const token = issueGatewayToken(environment, { instance, userId, sipUser, ...address });
-  return { websocketUrl: gatewayWebsocketUrl(environment, token), domain: pbxSipDomain(address), iceServers: settings.iceServers };
+  return { websocketUrl: gatewayWebsocketUrl(environment, token), domain: pbxSipDomain(address), iceServers: settings.iceServers, allowAutoAnswer: settings.allowAutoAnswer ?? false };
 }
 
 router.get("/telephony/webrtc-config", isAuthenticated, async (req, res) => {
@@ -35,8 +35,8 @@ router.get("/telephony/webrtc-config", isAuthenticated, async (req, res) => {
   const sip = await usersService.getSipConfigByOperator(instance, userId);
   const connection = settings.mode === "gateway"
     ? gatewayConnection(settings, instance, userId, resolveSipIdentity(sip).sipUser)
-    : { websocketUrl: settings.websocketUrl, domain: settings.domain, iceServers: settings.iceServers };
-  res.status(200).json({ data: buildWebrtcConfig(connection, sip) });
+    : { websocketUrl: settings.websocketUrl, domain: settings.domain, iceServers: settings.iceServers, allowAutoAnswer: settings.allowAutoAnswer ?? false };
+  res.status(200).json({ data: buildWebrtcConfig({ ...connection, allowAutoAnswer: settings.allowAutoAnswer ?? false }, sip) });
 });
 
 router.get("/telephony/webrtc-settings", isAuthenticated, isAdmin, async (req, res) => {

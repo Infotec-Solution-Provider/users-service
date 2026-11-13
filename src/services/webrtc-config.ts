@@ -12,6 +12,7 @@ export interface WebrtcTenantConfig {
   websocketUrl: string;
   domain: string;
   iceServers: IceServer[];
+  allowAutoAnswer?: boolean;
 }
 
 /** "direct": the browser talks to a WebRTC-capable PBX. "gateway": in.pulse bridges WebRTC to a legacy SIP PBX. */
@@ -31,7 +32,7 @@ export interface SipIdentity {
 }
 
 export function emptyWebrtcSettings(): WebrtcSettings {
-  return { enabled: false, mode: "direct", websocketUrl: "", domain: "", pbxAddress: "", iceServers: [] };
+  return { enabled: false, mode: "direct", websocketUrl: "", domain: "", pbxAddress: "", iceServers: [], allowAutoAnswer: false };
 }
 
 export function serializeIceServers(servers: IceServer[]): string {
@@ -48,6 +49,8 @@ export function validateWebrtcSettings(config: unknown): WebrtcSettings {
     throw new BadRequestError("Informe se a telefonia web está habilitada.");
   }
   const enabled = config["enabled"];
+  const allowAutoAnswer = config["allowAutoAnswer"] ?? false;
+  if (typeof allowAutoAnswer !== "boolean") throw new BadRequestError("Permissão de atendimento automático inválida.");
   // Settings saved before the gateway existed have no mode: they are direct connections.
   const mode = config["mode"] ?? "direct";
   if (mode !== "direct" && mode !== "gateway") throw new BadRequestError("Modo de conexão da telefonia web inválido.");
@@ -62,7 +65,7 @@ export function validateWebrtcSettings(config: unknown): WebrtcSettings {
   const pbxAddress = validatePbxAddress(pbxAddressInput.trim(), enabled && mode === "gateway");
   // In gateway mode the browser uses the in.pulse gateway, so the direct fields are optional leftovers.
   const directRequired = mode === "direct" && (enabled || websocketUrl || domain);
-  if (!directRequired && !websocketUrl && !domain) return { enabled, mode, websocketUrl, domain, pbxAddress, iceServers };
+  if (!directRequired && !websocketUrl && !domain) return { enabled, mode, websocketUrl, domain, pbxAddress, iceServers, allowAutoAnswer };
   if (websocketUrl.length > 2048 || domain.length > 255) throw new BadRequestError("Endereço de telefonia muito longo.");
   let url: URL;
   try { url = new URL(websocketUrl); } catch {
@@ -74,7 +77,7 @@ export function validateWebrtcSettings(config: unknown): WebrtcSettings {
   if (!/^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/.test(domain)) {
     throw new BadRequestError("Domínio SIP inválido.");
   }
-  return { enabled, mode, websocketUrl: url.toString(), domain, pbxAddress, iceServers };
+  return { enabled, mode, websocketUrl: url.toString(), domain, pbxAddress, iceServers, allowAutoAnswer };
 }
 
 function validatePbxAddress(value: string, required: boolean): string {
@@ -125,5 +128,5 @@ export function resolveSipIdentity(sip: SipConfig | null): SipIdentity {
 export function buildWebrtcConfig(config: WebrtcTenantConfig, sip: SipConfig | null) {
   const { extension, authorizationUser, sipUser, password } = resolveSipIdentity(sip);
   const { websocketUrl, domain, iceServers } = config;
-  return { websocketUrl, domain, iceServers, extension, uri: `sip:${sipUser}@${domain}`, authorizationUser, password };
+  return { websocketUrl, domain, iceServers, extension, uri: `sip:${sipUser}@${domain}`, authorizationUser, password, allowAutoAnswer: config.allowAutoAnswer ?? false };
 }

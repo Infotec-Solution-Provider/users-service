@@ -7,7 +7,7 @@ const sip: SipConfig = { COD_CONFIG_SIP: 1, COD_OPERADOR: 7, RAMAL_SIP: "101", L
 describe("WebRTC configuration", () => {
   it("projects only required operator credentials and preserves the password", () => {
     const { websocketUrl, domain, iceServers } = validateWebrtcSettings(tenant);
-    expect(buildWebrtcConfig({ websocketUrl, domain, iceServers }, sip)).toEqual({ websocketUrl, domain, iceServers, uri: "sip:101@pbx.example.test", extension: "101", authorizationUser: "auth101", password: " test-only " });
+    expect(buildWebrtcConfig({ websocketUrl, domain, iceServers }, sip)).toEqual({ websocketUrl, domain, iceServers, uri: "sip:101@pbx.example.test", extension: "101", authorizationUser: "auth101", password: " test-only ", allowAutoAnswer: false });
   });
   it("treats settings without a mode as direct connections", () => {
     expect(validateWebrtcSettings(tenant)).toMatchObject({ mode: "direct", pbxAddress: "" });

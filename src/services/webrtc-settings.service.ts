@@ -5,6 +5,7 @@ import { emptyWebrtcSettings, serializeIceServers, validateWebrtcSettings, Webrt
 
 interface SettingsRow {
   enabled: number;
+  allow_auto_answer?: number;
   connection_mode?: string;
   websocket_url: string;
   sip_domain: string;
@@ -37,10 +38,11 @@ class WebrtcSettingsService {
 
   async get(instance: string): Promise<WebrtcSettings> {
     await this.ensureTable(instance);
+    const hasAutoAnswer = await this.hasAutoAnswerColumn(instance);
     let rows: SettingsRow[];
     try {
       rows = await instancesService.executeQuery<SettingsRow[]>(instance,
-        `SELECT enabled, connection_mode, websocket_url, sip_domain, pbx_address, ice_servers_json
+        `SELECT enabled, ${hasAutoAnswer ? "allow_auto_answer" : "0 AS allow_auto_answer"}, connection_mode, websocket_url, sip_domain, pbx_address, ice_servers_json
          FROM telephony_webrtc_settings WHERE id = 1`, []);
     } catch {
       // Upstream query errors may include parameters or credentials; do not propagate them.
@@ -53,7 +55,7 @@ class WebrtcSettingsService {
       throw new InternalServerError("A configuração ICE salva é inválida. Revise a telefonia web na configuração SIP.");
     }
     return validateWebrtcSettings({
-      enabled: Number(row.enabled) === 1, mode: row.connection_mode || "direct", websocketUrl: row.websocket_url,
+      enabled: Number(row.enabled) === 1, allowAutoAnswer: Number(row.allow_auto_answer) === 1, mode: row.connection_mode || "direct", websocketUrl: row.websocket_url,
       domain: row.sip_domain, pbxAddress: row.pbx_address ?? "", iceServers,
     });
   }
@@ -68,15 +70,17 @@ class WebrtcSettingsService {
     const settings = validateWebrtcSettings(payload);
     if (settings.mode === "gateway") this.assertGatewayAllowed(settings);
     await this.ensureTable(instance);
+    const hasAutoAnswer = await this.hasAutoAnswerColumn(instance);
+    if (!hasAutoAnswer && settings.allowAutoAnswer) throw new BadRequestError("Prepare a migração de atendimento automático no CRM antes de habilitá-lo.");
     try {
       await instancesService.executeQuery(instance,
         `INSERT INTO telephony_webrtc_settings
-           (id, enabled, connection_mode, websocket_url, sip_domain, pbx_address, ice_servers_json, updated_by)
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), connection_mode = VALUES(connection_mode),
+           (id, enabled, ${hasAutoAnswer ? "allow_auto_answer," : ""} connection_mode, websocket_url, sip_domain, pbx_address, ice_servers_json, updated_by)
+         VALUES (1, ?, ${hasAutoAnswer ? "?," : ""} ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), ${hasAutoAnswer ? "allow_auto_answer = VALUES(allow_auto_answer)," : ""} connection_mode = VALUES(connection_mode),
            websocket_url = VALUES(websocket_url), sip_domain = VALUES(sip_domain), pbx_address = VALUES(pbx_address),
            ice_servers_json = VALUES(ice_servers_json), updated_by = VALUES(updated_by)`,
-        [settings.enabled ? 1 : 0, settings.mode, settings.websocketUrl, settings.domain, settings.pbxAddress,
+        [settings.enabled ? 1 : 0, ...(hasAutoAnswer ? [settings.allowAutoAnswer ? 1 : 0] : []), settings.mode, settings.websocketUrl, settings.domain, settings.pbxAddress,
           serializeIceServers(settings.iceServers), operatorId]);
     } catch {
       throw new InternalServerError("Não foi possível confirmar a gravação da telefonia web. Recarregue a configuração antes de tentar novamente e verifique a conexão com o banco.");
@@ -118,6 +122,11 @@ class WebrtcSettingsService {
         if (!(await this.columns(instance)).has(column.name)) throw error;
       }
     }
+  }
+
+  private async hasAutoAnswerColumn(instance: string): Promise<boolean> {
+    try { return (await this.columns(instance)).has("allow_auto_answer"); }
+    catch { throw new InternalServerError("Não foi possível conferir a configuração de telefonia do CRM."); }
   }
 
   private async columns(instance: string): Promise<Set<string>> {

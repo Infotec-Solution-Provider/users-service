@@ -4,7 +4,7 @@ const mocks = vi.hoisted(() => ({ executeQuery: vi.fn() }));
 vi.mock("../src/services/instances.service", () => ({ default: mocks }));
 type Service = typeof import("../src/services/webrtc-settings.service").default;
 let service: Service;
-const settings = { enabled: true, mode: "direct", websocketUrl: "wss://pbx.example.test/ws", domain: "pbx.example.test", pbxAddress: "", iceServers: [{ urls: ["turn:relay.test:3478"], username: "user", credential: "test-only" }] };
+const settings = { enabled: true, allowAutoAnswer: false, mode: "direct", websocketUrl: "wss://pbx.example.test/ws", domain: "pbx.example.test", pbxAddress: "", iceServers: [{ urls: ["turn:relay.test:3478"], username: "user", credential: "test-only" }] };
 const gatewayEnv = {
   TELEPHONY_GATEWAY_WSS_URL: "wss://gateway.example.test/telephony-gw",
   TELEPHONY_GATEWAY_TOKEN_SECRET: "t".repeat(40),
@@ -14,14 +14,14 @@ const gatewayEnv = {
 const sqlCalls = (prefix: string) => mocks.executeQuery.mock.calls.filter(([, sql]) => (sql as string).trim().startsWith(prefix));
 const normalizeSql = (sql: string) => sql.replace(/--.*$/gm, "").replace(/\s+/g, " ").trim();
 const statements = (sql: string) => normalizeSql(sql).split(";").map(statement => statement.trim()).filter(Boolean);
-const allColumns = [{ Field: "id" }, { Field: "connection_mode" }, { Field: "pbx_address" }];
+const allColumns = [{ Field: "allow_auto_answer" },{ Field: "id" }, { Field: "connection_mode" }, { Field: "pbx_address" }];
 /** Simulates one tenant database; SHOW COLUMNS reports every column unless told otherwise. */
 function database(columns: Array<{ Field: string }> = allColumns) {
   const rows = new Map<string, unknown[]>();
   mocks.executeQuery.mockImplementation(async (instance: string, sql: string, args: unknown[]) => {
     if (sql.startsWith("SHOW COLUMNS")) return columns;
     if (sql.trim().startsWith("INSERT")) {
-      rows.set(instance, [{ enabled: args[0], connection_mode: args[1], websocket_url: args[2], sip_domain: args[3], pbx_address: args[4], ice_servers_json: args[5] }]);
+      rows.set(instance, [{ enabled: args[0], allow_auto_answer: args[1], connection_mode: args[2], websocket_url: args[3], sip_domain: args[4], pbx_address: args[5], ice_servers_json: args[6] }]);
       return { affectedRows: 1 };
     }
     if (sql.trim().startsWith("SELECT")) return rows.get(instance) || [];
@@ -74,7 +74,7 @@ describe("tenant database WebRTC settings", () => {
     const rows = database();
     await expect(service.save("a", 7, { ...settings, websocketUrl: ` ${settings.websocketUrl} `, instance: "b" })).resolves.toEqual(settings);
     const insert = sqlCalls("INSERT")[0]!;
-    expect(insert[1]).not.toContain("test-only"); expect(insert[2][6]).toBe(7);
+    expect(insert[1]).not.toContain("test-only"); expect(insert[2][7]).toBe(7);
     await expect(service.get("a")).resolves.toEqual(settings);
     await expect(service.get("b")).resolves.toMatchObject({ enabled: false, websocketUrl: "" });
     await service.save("a", 7, { ...settings, enabled: false });
@@ -105,7 +105,7 @@ describe("tenant database WebRTC settings", () => {
     const unicode = { ...settings, iceServers: [{ urls: ["turn:relay.test:3478"], username: "usuário", credential: "teste-🔑" }] };
     database();
     await service.save("a", 7, unicode);
-    const serialized = sqlCalls("INSERT")[0]![2][5] as string;
+    const serialized = sqlCalls("INSERT")[0]![2][6] as string;
     expect(serialized).toMatch(/^[\x00-\x7f]*$/);
     await expect(service.get("a")).resolves.toEqual(unicode);
   });
@@ -139,4 +139,16 @@ describe("tenant database WebRTC settings", () => {
     });
     await expect(service.get("a")).rejects.toThrow("A configuração ICE salva é inválida.");
   });
+  it("keeps auto answer disabled without issuing new DDL when the explicit migration is absent", async () => {
+    const columns = [{ Field: "id" },{ Field: "connection_mode" },{ Field: "pbx_address" }];
+    database(columns);
+    await expect(service.get("a")).resolves.toMatchObject({ allowAutoAnswer: false });
+    expect(sqlCalls("SELECT")[0]![1]).toContain("0 AS allow_auto_answer");
+    expect(sqlCalls("ALTER")).toHaveLength(0);
+    await expect(service.save("a",7,{...settings,allowAutoAnswer:true})).rejects.toThrow("migração");
+    expect(sqlCalls("INSERT")).toHaveLength(0);
+    await service.save("a",7,settings);
+    expect(sqlCalls("INSERT")[0]![1]).not.toContain("allow_auto_answer");
+  });
+
 });
