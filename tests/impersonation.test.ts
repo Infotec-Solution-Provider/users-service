@@ -44,6 +44,8 @@ const session = { instance: "tenant", userId: 1, sectorId: 1, role: "ADMIN", nam
 describe("impersonation", () => {
   it("redeems once, issues target identity, refreshes and revokes independently", async () => {
     const handoff = await auth.startImpersonation(session, 2);
+    const insert = vi.mocked(instancesService.executeQuery).mock.calls.find((call) => call[1].includes("INSERT INTO auth_impersonation"));
+    expect(insert?.[1]).toContain("DATE_ADD(NOW(), INTERVAL 1 HOUR)");
     const result = await auth.useImpersonation("tenant", handoff, true);
     expect(jwt.decode(result.token)).toMatchObject({ userId: 2, role: "ATIVO", impersonatorId: 1 });
     await expect(auth.useImpersonation("tenant", handoff, true)).rejects.toThrow();

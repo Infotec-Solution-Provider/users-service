@@ -92,8 +92,8 @@ class AuthService {
 		const secret = randomBytes(32).toString("base64url");
 		await instancesService.executeQuery(session.instance,
 			`INSERT INTO auth_impersonation_sessions (session_id, actor_id, user_id, secret_hash, expires_at, created_at)
-			 VALUES (?, ?, ?, ?, ?, NOW())`,
-			[id, actor.CODIGO, userId, this.impersonationHash(id, secret), formatMysqlDate(new Date(Date.now() + 60 * 60 * 1000))]);
+			 VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 1 HOUR), NOW())`,
+			[id, actor.CODIGO, userId, this.impersonationHash(id, secret)]);
 		console.info(JSON.stringify({ event: "impersonation_started", instance: session.instance, actorId: actor.CODIGO, userId, sessionId: id }));
 		return `${id}.${secret}`;
 	}
