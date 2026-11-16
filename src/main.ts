@@ -8,10 +8,14 @@ import usersController from "./controllers/users.controller";
 import authController from "./controllers/auth.controller";
 import onlineSessionsController from "./controllers/online-sessions.controller";
 import webrtcRouter from "./controllers/webrtc.controller";
+import adminAuthorizationRouter from "./admin/authorization";
+import { createAdminRouter } from "./admin/router";
+import { adminParserError } from "./admin/parser-error";
 dotenv.config();
 
 const app = express();
 
+app.use("/api/internal/admin", express.json({ limit: "1mb" }));
 app.use(express.json());
 const allowedOrigins = new Set(
   (process.env["AUTH_ALLOWED_ORIGINS"] || "http://localhost:3000,https://inpulse.infotecrs.inf.br")
@@ -31,6 +35,9 @@ app.use("/api", usersController.router);
 app.use("/api", authController.router);
 app.use("/api", onlineSessionsController.router);
 app.use("/api", webrtcRouter);
+app.use("/api", adminAuthorizationRouter);
+app.use("/api", createAdminRouter());
+app.use(adminParserError);
 
 app.use((err: Error, req: Request, _res: Response, next: NextFunction) => {
   Logger.error(req.url, err);
