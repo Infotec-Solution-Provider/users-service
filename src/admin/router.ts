@@ -7,6 +7,17 @@ import instances from "../services/instances.service";
 import { isPbxAllowed, parsePbxAddress, readGatewayEnvironment } from "./webrtc-gateway-validation";
 
 const sources = new Set(["crm", "sip-global", "sip-user", "webrtc"]);
+/** Signed delegation never traverses the public SDK/proxy origin. */
+export function adminInstancesOrigin(env: NodeJS.ProcessEnv = process.env): string {
+  const environment = env["ADMIN_ENVIRONMENT"];
+  if (environment !== "production" && environment !== "homolog") throw new AdminProtocolError(503, "Ambiente administrativo não configurado.");
+  try {
+    const url = new URL(env["ADMIN_INSTANCES_API_URL"] || `http://127.0.0.1:${environment === "production" ? 8000 : 7100}`);
+    if (url.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) || url.username || url.password ||
+        url.pathname !== "/" || url.search || url.hash) throw new Error();
+    return url.origin;
+  } catch { throw new AdminProtocolError(503, "Destino interno de administração inválido."); }
+}
 async function checkWebrtcGateway(command: AdminCommand): Promise<void> {
   if (command.source !== "webrtc" || command.action !== "saveSettings") return;
   const rows = await instances.executeQuery<Record<string, unknown>[]>(command.tenant!, "SELECT enabled,connection_mode,pbx_address FROM telephony_webrtc_settings WHERE id=1", []);
@@ -31,9 +42,10 @@ export function createAdminRouter() {
     ] };
     if (!sources.has(command.source ?? "") || !["getSettings", "getTargets", "saveSettings", "getReceipt"].includes(command.action) || !command.tenant) throw new AdminProtocolError(400, "Comando de configuração de usuários inválido.");
     await checkWebrtcGateway(command);
+    const upstream = adminInstancesOrigin();
     try {
       // Preserve the signed body and audience. Instances accepts this delegation only for the four sources above.
-      const response = await axios.post(`${(process.env["INSTANCES_API_URL"] || "http://localhost:8000").replace(/\/$/, "")}/api/internal/admin`, command, {
+      const response = await axios.post(`${upstream}/api/internal/admin`, command, {
         headers: { "X-Admin-Context": req.headers["x-admin-context"] }, timeout: 25000, maxRedirects: 0, maxBodyLength: 1048576, maxContentLength: 4194304,
       });
       return response.data as unknown;

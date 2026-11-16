@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({ query: vi.fn(), post: vi.fn() }));
 vi.mock("../src/services/instances.service", () => ({ default: { executeQuery: mocks.query } }));
 vi.mock("../src/services/auth.service", () => ({ default: { recoverSessionData: vi.fn() } }));
 vi.mock("axios", () => ({ default: { post: mocks.post, isAxiosError: () => false } }));
-import { createAdminRouter } from "../src/admin/router";
+import { adminInstancesOrigin, createAdminRouter } from "../src/admin/router";
 import { signAdminCommand, type AdminCommand } from "../src/admin/admin-protocol";
 const keys = generateKeyPairSync("ed25519");
 const privateKey = keys.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
@@ -16,6 +16,7 @@ const actor = { instance: "infotec" as const, userId: 7, role: "ADMIN" as const,
 const header = (command: AdminCommand) => signAdminCommand(command, actor, { privateKey, kid: "unit", issuer: "unit-only", audience: "users" });
 beforeEach(() => {
   vi.resetAllMocks(); vi.stubEnv("ADMIN_ENVIRONMENT", "production");
+  vi.stubEnv("ADMIN_INSTANCES_API_URL", undefined);
   vi.stubEnv("ADMIN_CONTROL_PUBLIC_KEYS", JSON.stringify([{ kid: "unit", issuer: "unit-only", publicKey, environments: ["production"] }]));
   mocks.query.mockResolvedValue([{ CODIGO: 7, NOME: "current unit admin", NIVEL: "ADMIN", ATIVO: "SIM" }]);
   mocks.post.mockResolvedValue({ data: { source: "crm", values: {} } });
@@ -48,10 +49,21 @@ describe("signed admin context in production-port users adapter", () => {
   it("forwards the original signed actor and exact selected tenant without substituting a user session", async () => {
     const command: AdminCommand = { action: "getSettings", environment: "production", tenant: "other", source: "crm", target: { scope: "INSTANCE" } };
     const signed = header(command); expect((await request(command, signed)).status).toBe(200);
+    expect(mocks.post.mock.calls[0]![0]).toBe("http://127.0.0.1:8000/api/internal/admin");
     expect(mocks.post.mock.calls[0]![1]).toEqual(command);
     expect(mocks.post.mock.calls[0]![2].headers["X-Admin-Context"]).toBe(signed);
+    expect(mocks.post.mock.calls[0]![2].maxRedirects).toBe(0);
     expect(mocks.query).not.toHaveBeenCalled();
     expect((await request({ ...command, tenant: "changed" }, signed)).status).toBe(403);
     expect(mocks.post).toHaveBeenCalledTimes(1);
+  });
+  it("uses only the validated administrative loopback origin and refuses public, credential and redirected paths", async () => {
+    expect(adminInstancesOrigin({ ADMIN_ENVIRONMENT: "homolog", INSTANCES_API_URL: "https://public.example.test" })).toBe("http://127.0.0.1:7100");
+    expect(adminInstancesOrigin({ ADMIN_ENVIRONMENT: "production", ADMIN_INSTANCES_API_URL: "http://localhost:8000/" })).toBe("http://localhost:8000");
+    for (const value of ["https://public.example.test", "http://external.example.test:8000", "http://user:pass@127.0.0.1:8000", "http://127.0.0.1:8000/redirect", "http://127.0.0.1:8000/?url=other", "http://127.0.0.1:8000/#other"])
+      expect(() => adminInstancesOrigin({ ADMIN_ENVIRONMENT: "production", ADMIN_INSTANCES_API_URL: value })).toThrow("Destino interno");
+    vi.stubEnv("ADMIN_INSTANCES_API_URL", "https://public.example.test");
+    const command: AdminCommand = { action: "getSettings", environment: "production", tenant: "other", source: "crm" };
+    expect((await request(command, header(command))).status).toBe(503); expect(mocks.post).not.toHaveBeenCalled();
   });
 });
