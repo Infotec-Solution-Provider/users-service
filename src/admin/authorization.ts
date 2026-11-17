@@ -5,10 +5,10 @@ import instances from "../services/instances.service";
 
 type ActorRow = { CODIGO: number; NOME: string; NIVEL: string; ATIVO: string };
 export async function authorizeAdminActor(
-  session: { instance: string; userId: number },
+  session: { instance: string; userId: number; impersonatorId?: number },
   query: typeof instances.executeQuery = instances.executeQuery.bind(instances),
 ) {
-  if (session.instance !== "infotec" || !Number.isSafeInteger(session.userId) || session.userId <= 0)
+  if (session.impersonatorId !== undefined || session.instance !== "infotec" || !Number.isSafeInteger(session.userId) || session.userId <= 0)
     throw new UnauthorizedError("Acesso exclusivo aos administradores ativos da Infotec.");
   const rows = await query<ActorRow[]>("infotec", "SELECT CODIGO,NOME,NIVEL,ATIVO FROM operadores WHERE CODIGO=? LIMIT 1", [session.userId]);
   const user = rows[0];

@@ -37,6 +37,11 @@ describe("live Infotec administration authorization", () => {
     mocks.session.mockResolvedValue({ instance: "other", userId: 7, role: "ADMIN" });
     expect((await request("Bearer test")).status).toBe(403); expect(mocks.query).not.toHaveBeenCalled();
   });
+  it("rejects impersonated administrator sessions before reading the CRM", async () => {
+    mocks.session.mockResolvedValue({ instance: "infotec", userId: 7, role: "ADMIN", impersonatorId: 12 });
+    expect((await request("Bearer test")).status).toBe(403);
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
   it.each([{ ATIVO: "NAO", NIVEL: "ADMIN" }, { ATIVO: "SIM", NIVEL: "OPERADOR" }])("rejects stale ADMIN claims when current operator is $ATIVO/$NIVEL", async state => {
     mocks.query.mockResolvedValue([{ CODIGO: 7, NOME: "Antigo admin", ...state }]);
     expect((await request("Bearer test")).status).toBe(403);
