@@ -5,8 +5,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 vi.mock("../src/services/auth.service", () => ({ default: { recoverSessionData: vi.fn() } }));
 import { createCrmCatalogsRouter } from "../src/controllers/crm-catalogs.controller";
 import { CrmCatalogsService } from "../src/services/crm-catalogs/catalogs.service";
+import { CatalogError } from "../src/services/crm-catalogs/contract";
 
-const execute = vi.fn(), service = new CrmCatalogsService(execute);
+const execute = vi.fn(), assign = vi.fn(), service = new CrmCatalogsService(execute, assign);
 const authenticate = async (req: Request, res: Response, next: NextFunction) => {
   const token = req.get("Authorization");
   if (!token) { res.status(401).json({ message: "Authentication required" }); return; }
@@ -52,7 +53,17 @@ describe("authenticated CRM catalog routes", () => {
   it("exposes dedicated membership and shift association routes", async () => {
     execute.mockResolvedValueOnce({ affectedRows: 1 }); expect(await request("/crm/user-groups/3/members", "POST", "admin", { CODIGO: 30, OPERADOR: 9 })).toMatchObject({ status: 201, body: { data: { CODIGO: 30, GRUPO: 3, OPERADOR: 9 } } });
     execute.mockResolvedValueOnce({ affectedRows: 1 }); expect((await request("/crm/user-groups/3/members/30", "DELETE", "admin", { expected: { OPERADOR: 9 } })).status).toBe(204);
-    execute.mockResolvedValueOnce([{ CODIGO: 9, HORARIO: 0 }]).mockResolvedValueOnce({ affectedRows: 1 }).mockResolvedValueOnce([{ CODIGO: 9, HORARIO: null }]);
+    execute.mockResolvedValueOnce([{ CODIGO: 9, HORARIO: 0 }]);
+    assign.mockResolvedValueOnce({ CODIGO: 9, HORARIO: null });
     expect(await request("/crm/users/9/shift", "PATCH", "admin", { HORARIO: null, expected: { HORARIO: 0 } })).toMatchObject({ status: 200, body: { data: { CODIGO: 9, HORARIO: null } } });
+  });
+  it("returns the extension conflict to the administrator and rejects the same write from an operator", async () => {
+    const body = { HORARIO: null, expected: { HORARIO: 0 } };
+    expect((await request("/crm/users/9/shift", "PATCH", "operator", body)).status).toBe(403);
+    execute.mockResolvedValueOnce([{ CODIGO: 9, HORARIO: 0 }]);
+    assign.mockRejectedValueOnce(new CatalogError(409, "RAMAL_EM_USO_NO_TURNO", "O operador Ana (#10) já usa este ramal no mesmo turno."));
+    expect(await request("/crm/users/9/shift", "PATCH", "admin", body)).toMatchObject({
+      status: 409, body: { code: "RAMAL_EM_USO_NO_TURNO", message: expect.stringContaining("#10") },
+    });
   });
 });

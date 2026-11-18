@@ -9,6 +9,7 @@ import {
 } from "../services/telephony-gateway";
 import { buildWebrtcConfig, resolveSipIdentity, WebrtcSettings, WebrtcTenantConfig } from "../services/webrtc-config";
 import webrtcSettingsService from "../services/webrtc-settings.service";
+import { readDialingPolicy, saveDialingPolicy } from "../services/dialing-policy.service";
 
 const router = Router();
 
@@ -49,6 +50,23 @@ router.put("/telephony/webrtc-settings", isAuthenticated, isAdmin, async (req, r
   noStore(res);
   const data = await webrtcSettingsService.save(req.session.instance, req.session.userId, req.body);
   res.status(200).json({ data: { ...data, gatewayAvailable: readGatewayEnvironment() !== null } });
+});
+
+router.get("/telephony/dialing-policy", isAuthenticated, isAdmin, async (req, res) => {
+  noStore(res);
+  res.json({ data: await readDialingPolicy(req.session.instance) });
+});
+
+router.put("/telephony/dialing-policy", isAuthenticated, isAdmin, async (req, res) => {
+  noStore(res);
+  res.json({ data: await saveDialingPolicy(req.session.instance, req.session.userId, req.body) });
+});
+
+router.get("/telephony/automatic-connection", isAuthenticated, async (req, res) => {
+  noStore(res);
+  const policy = await readDialingPolicy(req.session.instance);
+  const session = req.session as typeof req.session & { impersonatorId?: number };
+  res.json({ data: { autoConnect: !session.impersonatorId && policy.autoConnect && (await webrtcSettingsService.get(session.instance)).enabled } });
 });
 
 /**

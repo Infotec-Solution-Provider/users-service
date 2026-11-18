@@ -1,5 +1,6 @@
 import { admin, CatalogError, create, definition, id, integer, invalid, object, patch, snapshot, type CatalogDefinition, type CatalogSession, type Row } from "./contract";
 import { executeQuery, TenantQueryError, type ExecuteQuery } from "./tenant-query.client";
+import { writeExtension } from "../extension-assignment.client";
 
 const columns = (spec: CatalogDefinition) => ["CODIGO", ...Object.keys(spec.fields)].map(key => `\`${key}\``).join(",");
 const equal = (key: string) => `CAST(CONVERT(\`${key}\` USING utf8mb4) AS BINARY) <=> CAST(CONVERT(? USING utf8mb4) AS BINARY)`;
@@ -12,7 +13,7 @@ const missing = () => new CatalogError(404, "CRM_CATALOG_NOT_FOUND", "Registro n
 
 export class CrmCatalogsService {
   private readonly locks = new Map<string, Promise<void>>();
-  constructor(private readonly execute: ExecuteQuery = executeQuery) {}
+  constructor(private readonly execute: ExecuteQuery = executeQuery, private readonly assign = writeExtension) {}
   private async safe<T>(work: () => Promise<T>, writing = false): Promise<T> {
     try { return await work(); }
     catch (error) {
@@ -130,10 +131,9 @@ export class CrmCatalogsService {
       if (current["HORARIO"] !== before) throw changed();
       if (target !== null && !await this.row(session.instance, definition("shifts"), target)) throw new CatalogError(409, "CRM_SHIFT_UNAVAILABLE", "Expediente não encontrado. Recarregue os dados.");
       if (target === before) return current;
-      const result = await this.execute<{ affectedRows: number }>(session.instance, `UPDATE operadores SET HORARIO=? WHERE CODIGO=? AND HORARIO <=> ?${target === null ? "" : " AND EXISTS (SELECT 1 FROM horarios WHERE CODIGO=?)"}`, [target, code, before, ...(target === null ? [] : [target])]);
-      if (!acknowledged(result)) throw changed();
+      const updated = await this.assign<Row>(session.instance, { kind: "shift", operatorId: code, changes: { HORARIO: target }, expected: { HORARIO: before } });
       this.observe(session, "users.shift.update", code, ["HORARIO"]);
-      const updated = await this.execute<Row[]>(session.instance, "SELECT CODIGO,HORARIO FROM operadores WHERE CODIGO=? LIMIT 1", [code]); if (!updated[0]) throw new Error("Updated user unavailable"); return updated[0];
+      return updated;
     }, true);
   }
 }

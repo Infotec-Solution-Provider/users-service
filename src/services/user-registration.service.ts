@@ -2,12 +2,14 @@ import { createHmac, randomBytes } from "node:crypto";
 import { admin, CatalogError, id, object, type Row } from "./crm-catalogs/contract";
 import { executeQuery, TenantQueryError, type ExecuteQuery } from "./crm-catalogs/tenant-query.client";
 import { assertNoPendingCrmAgenda, noPendingCrmAgenda, requestsDeactivation } from "./user-deactivation.guard";
+import { writeExtension } from "./extension-assignment.client";
 
 type FieldType = "text" | "password" | "number" | "date" | "select";
 export interface UserRegistrationField { name: string; type: FieldType; label: string; group: string; nullable: boolean; maxLength?: number; options?: string[]; requiredOnCreate?: boolean }
 interface Column { COLUMN_NAME: string; COLUMN_TYPE: string; IS_NULLABLE: string; COLUMN_DEFAULT: string | null; EXTRA: string }
 interface Schema { fields: UserRegistrationField[]; columns: Column[] }
 const descriptions: Record<string, [FieldType, string, string]> = {
+  ASTERISK_RAMAL:["text","Ramal Asterisk","Telefonia"],
   NOME:["text","Nome","Identificação"], LOGIN:["text","Login","Acesso"], SENHA:["password","Senha","Acesso"], EMAIL:["text","E-mail","Identificação"],
   NIVEL:["select","Perfil de acesso","Acesso"], ATIVO:["select","Ativo","Acesso"], EXPIRA_EM:["date","Acesso válido até","Acesso"],
   SETOR:["number","Código do setor","Organização"], CODIGO_ERP:["text","Código ERP","Organização"],
@@ -25,7 +27,7 @@ function invalid(message = "Dados de usuário inválidos."): never { throw new C
 export class UserRegistrationService {
   // A process restart invalidates old edit versions safely; the key is never sent to clients.
   private readonly versionKey = randomBytes(32);
-  constructor(private readonly execute: ExecuteQuery = executeQuery) {}
+  constructor(private readonly execute: ExecuteQuery = executeQuery, private readonly assign = writeExtension) {}
   private async safe<T>(work:()=>Promise<T>, writing=false):Promise<T>{
     try{return await work()}catch(error){
       if(error instanceof CatalogError)throw error;
@@ -91,6 +93,12 @@ export class UserRegistrationService {
       if(!Object.hasOwn(values,'CODIGO_ERP')&&schema.fields.some(field=>field.name==='CODIGO_ERP'))values['CODIGO_ERP']=null;
       for(const column of schema.columns)if(column.IS_NULLABLE==='YES'&&/^0000/.test(String(column.COLUMN_DEFAULT))&&!Object.hasOwn(values,column.COLUMN_NAME))values[column.COLUMN_NAME]=null;
       if(schema.columns.some(column=>column.COLUMN_NAME==='DATACAD')&&values['DATACAD']===null)delete values['DATACAD'];
+      if (Object.hasOwn(values, "ASTERISK_RAMAL")) {
+        const created = await this.assign<{ CODIGO: number }>(session.instance, { kind: "create", changes: values });
+        const row = await this.row(session.instance, schema, created.CODIGO);
+        if (!row) throw new Error("Created user unavailable");
+        return this.response(session.instance, row, schema);
+      }
       const keys=Object.keys(values),hasDate=schema.columns.some(column=>column.COLUMN_NAME==='DATACAD');
       const result=await this.execute<{affectedRows:number}>(session.instance,`INSERT INTO operadores (CODIGO,${keys.map(quote).join(',')}${hasDate?',DATACAD':''}) SELECT GREATEST(COALESCE(MAX(CODIGO),0),0)+1,${keys.map(()=>'?').join(',')}${hasDate?',UTC_TIMESTAMP()':''} FROM operadores HAVING GREATEST(COALESCE(MAX(CODIGO),0),0)<2147483647`,Object.values(values));
       if(result?.affectedRows!==1)throw new Error('User allocation failed');
@@ -110,6 +118,12 @@ export class UserRegistrationService {
       if(this.version(session.instance,before)!==body['version'])throw new CatalogError(409,'CRM_USER_CHANGED','O cadastro foi alterado. Recarregue para continuar.');
       const values:Row={};for(const [key,value] of Object.entries(changes))values[key]=this.value(schema.fields.find(field=>field.name===key)!,value);
       const deactivating=requestsDeactivation(values);
+      if (Object.hasOwn(values, "ASTERISK_RAMAL")) {
+        await this.assign(session.instance, { kind: "operator", operatorId: userId, changes: values, expected: Object.fromEntries(schema.fields.map(field => [field.name, before[field.name]])), deactivating });
+        const row = await this.row(session.instance, schema, userId);
+        if (!row) throw new Error("Updated user unavailable");
+        return this.response(session.instance, row, schema);
+      }
       if(deactivating)await assertNoPendingCrmAgenda(this.execute,session.instance,userId);
       const fields=schema.fields,cas=fields.map(field=>field.type==='number'?`${quote(field.name)} <=> ?`:`${binary(field.type==='date'?`CAST(${quote(field.name)} AS CHAR)`:quote(field.name))} <=> ${binary('?')}`).join(' AND ');
       const result=await this.execute<{affectedRows:number}>(session.instance,`UPDATE operadores SET ${Object.keys(values).map(key=>quote(key)+'=?').join(',')} WHERE CODIGO=? AND ${cas}${deactivating?' AND '+noPendingCrmAgenda:''}`,[...Object.values(values),userId,...fields.map(field=>before[field.name]),...(deactivating?[userId]:[])]);

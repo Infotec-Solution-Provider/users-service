@@ -7,6 +7,7 @@ import { BadRequestError } from "@rgranatodutra/http-errors";
 import { CatalogError } from "./crm-catalogs/contract";
 import { executeQuery } from "./crm-catalogs/tenant-query.client";
 import { assertNoPendingCrmAgenda, noPendingCrmAgenda, requestsDeactivation } from "./user-deactivation.guard";
+import { writeExtension } from "./extension-assignment.client";
 import webpush from "web-push";
 import { RequestFilters } from "@in.pulse-crm/sdk";
 import { GlobalSipConfig, SipConfig } from "../types/sip-config.type";
@@ -613,6 +614,12 @@ class UsersService {
       // No data to update, return or throw an error as needed
       return;
     }
+    if (Object.keys(data).some(key => key.toUpperCase() === "ASTERISK_RAMAL")) {
+      const entries = Object.entries(data).map(([key, value]) => [key.toUpperCase(), value] as const);
+      if (new Set(entries.map(([key]) => key)).size !== entries.length) throw new BadRequestError("Campos duplicados no cadastro.");
+      await writeExtension(instance, { kind: "operator", operatorId: id, changes: Object.fromEntries(entries), deactivating: requestsDeactivation(data) });
+      return;
+    }
     const { query, params } = this.qb.createUpdate(id, data);
     if (requestsDeactivation(data)) {
       if (!Number.isSafeInteger(id) || id <= 0 || id > 2147483647) throw new BadRequestError("Código de usuário inválido.");
@@ -786,10 +793,7 @@ class UsersService {
     operatorId: number,
     payload: Partial<SipConfig>
   ): Promise<SipConfig> {
-    const current = await this.getSipConfigByOperator(instance, operatorId);
-
-    const data: Partial<SipConfig> = {
-      COD_OPERADOR: operatorId,
+    const changes = {
       RAMAL_SIP: payload.RAMAL_SIP ?? null,
       IP_SERVIDOR_SIP: payload.IP_SERVIDOR_SIP ?? null,
       LOGIN_SIP: payload.LOGIN_SIP ?? null,
@@ -798,67 +802,7 @@ class UsersService {
       CODECS_SIP: payload.CODECS_SIP ?? null,
       CFG_CONFIG_SIP: payload.CFG_CONFIG_SIP ?? null,
     };
-
-    if (!current) {
-      const maxIdQuery = knex({ client: "mysql2" })
-        .from("operadores_config_sip")
-        .max<{ id: number }>("COD_CONFIG_SIP as id")
-        .first()
-        .toSQL();
-
-      const maxIdResult = await UsersClient.executeQuery<Array<{ id: number }>>(
-        instance,
-        maxIdQuery.sql,
-        maxIdQuery.bindings as unknown[]
-      );
-
-      const nextId = (maxIdResult[0]?.id ?? 0) + 1;
-
-      const insertQuery = knex({ client: "mysql2" })
-        .from("operadores_config_sip")
-        .insert({
-          COD_CONFIG_SIP: nextId,
-          ...data,
-        })
-        .toSQL();
-
-      await UsersClient.executeQuery(
-        instance,
-        insertQuery.sql,
-        insertQuery.bindings as unknown[]
-      );
-
-      return {
-        COD_CONFIG_SIP: nextId,
-        COD_OPERADOR: operatorId,
-        RAMAL_SIP: data.RAMAL_SIP ?? null,
-        IP_SERVIDOR_SIP: data.IP_SERVIDOR_SIP ?? null,
-        LOGIN_SIP: data.LOGIN_SIP ?? null,
-        SENHA_SIP: data.SENHA_SIP ?? null,
-        USRID_SIP: data.USRID_SIP ?? null,
-        CODECS_SIP: data.CODECS_SIP ?? null,
-        CFG_CONFIG_SIP: data.CFG_CONFIG_SIP ?? null,
-      };
-    }
-
-    const updateQuery = knex({ client: "mysql2" })
-      .from("operadores_config_sip")
-      .update(data)
-      .where("COD_CONFIG_SIP", current.COD_CONFIG_SIP)
-      .toSQL();
-
-    await UsersClient.executeQuery(
-      instance,
-      updateQuery.sql,
-      updateQuery.bindings as unknown[]
-    );
-
-    return {
-      ...current,
-      ...data,
-      COD_CONFIG_SIP: current.COD_CONFIG_SIP,
-      COD_OPERADOR: operatorId,
-    } as SipConfig;
+    return writeExtension<SipConfig>(instance, { kind: "sip", operatorId, changes });
   }
 }
 

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CrmCatalogsService } from "../src/services/crm-catalogs/catalogs.service";
 import { TenantQueryError } from "../src/services/crm-catalogs/tenant-query.client";
 const session = { instance: "tenant-a", userId: 7, role: "ADMIN" };
-const execute = vi.fn(), service = new CrmCatalogsService(execute);
+const execute = vi.fn(), assign = vi.fn(), service = new CrmCatalogsService(execute, assign);
 beforeEach(() => { vi.resetAllMocks(); vi.spyOn(console, "info").mockImplementation(() => {}); });
 describe("CRM catalog SQL boundaries", () => {
   it("escapes literal search, whitelists sort and scopes every query to session tenant", async () => {
@@ -59,13 +59,17 @@ describe("CRM catalog SQL boundaries", () => {
     await expect(second).rejects.toMatchObject({ code: "CRM_GROUP_MEMBER_UNAVAILABLE" }); expect(execute).toHaveBeenCalledTimes(2);
   });
   it("validates shift association and supports explicit null independently of legacy zero", async () => {
-    execute.mockResolvedValueOnce([{ CODIGO: 4, HORARIO: 0 }]).mockResolvedValueOnce({ affectedRows: 1 }).mockResolvedValueOnce([{ CODIGO: 4, HORARIO: null }]);
+    execute.mockResolvedValueOnce([{ CODIGO: 4, HORARIO: 0 }]);
+    assign.mockResolvedValueOnce({ CODIGO: 4, HORARIO: null });
     expect(await service.setShift(session, "4", { HORARIO: null, expected: { HORARIO: 0 } })).toEqual({ CODIGO: 4, HORARIO: null });
-    expect(execute.mock.calls[1]).toEqual(["tenant-a", "UPDATE operadores SET HORARIO=? WHERE CODIGO=? AND HORARIO <=> ?", [null, 4, 0]]);
+    expect(assign).toHaveBeenCalledWith("tenant-a", { kind: "shift", operatorId: 4, changes: { HORARIO: null }, expected: { HORARIO: 0 } });
     await expect(service.setShift(session, "4", { HORARIO: 0, expected: { HORARIO: 0 } })).rejects.toMatchObject({ status: 400 });
   });
-  it("requires existing positive shift and guards reference again in atomic UPDATE", async () => {
-    execute.mockResolvedValueOnce([{ CODIGO: 4, HORARIO: null }]).mockResolvedValueOnce([{ CODIGO: 8, DESCRICAO: "Dia", HORARIO_1: null, HORARIO_2: null, HORARIO_3: null, ENTRADA_1: null, ENTRADA_2: null, ENTRADA_3: null, SAIDA_1: null, SAIDA_2: null, SAIDA_3: null }]).mockResolvedValueOnce({ affectedRows: 1 }).mockResolvedValueOnce([{ CODIGO: 4, HORARIO: 8 }]);
-    await service.setShift(session, "4", { HORARIO: 8, expected: { HORARIO: null } }); expect(execute.mock.calls[2]?.[1]).toContain("EXISTS (SELECT 1 FROM horarios WHERE CODIGO=?)");
+  it("routes the validated shift and its expected value through the atomic assignment command", async () => {
+    execute.mockResolvedValueOnce([{ CODIGO: 4, HORARIO: null }]).mockResolvedValueOnce([{ CODIGO: 8, DESCRICAO: "Dia", HORARIO_1: null, HORARIO_2: null, HORARIO_3: null, ENTRADA_1: null, ENTRADA_2: null, ENTRADA_3: null, SAIDA_1: null, SAIDA_2: null, SAIDA_3: null }]);
+    assign.mockResolvedValueOnce({ CODIGO: 4, HORARIO: 8 });
+    await service.setShift(session, "4", { HORARIO: 8, expected: { HORARIO: null } });
+    expect(assign).toHaveBeenCalledWith("tenant-a", { kind: "shift", operatorId: 4, changes: { HORARIO: 8 }, expected: { HORARIO: null } });
+    expect(execute).toHaveBeenCalledTimes(2);
   });
 });
