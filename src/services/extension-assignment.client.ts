@@ -1,5 +1,6 @@
 import axios from "axios";
 import { createHmac, randomUUID } from "node:crypto";
+import { extensionAssignmentKey } from "./extension-assignment-key";
 import { CatalogError } from "./crm-catalogs/contract";
 
 export async function writeExtension<T>(instance: string, command: {
@@ -9,7 +10,7 @@ export async function writeExtension<T>(instance: string, command: {
   expected?: object;
   deactivating?: boolean;
 }): Promise<T> {
-  const key = process.env["TENANT_TRANSACTION_SECRET"];
+  const key = extensionAssignmentKey();
   const unavailable = () => new CatalogError(503, "RAMAL_GRAVACAO_INCERTA",
     "Não foi possível confirmar a gravação. Recarregue o cadastro antes de tentar novamente.", "UNKNOWN");
   if (!key || Buffer.byteLength(key) < 32)
