@@ -4,6 +4,7 @@ import { UnauthenticatedError } from "@rgranatodutra/http-errors";
 import { User } from "@in.pulse-crm/sdk";
 import jwt, { JwtPayload, SignOptions } from "jsonwebtoken";
 import instancesService from "./instances.service";
+import { requireInfotecHomologEpoch } from "./infotec-homolog-auth-cutover";
 
 const LEGACY_ACCESS_TOKEN_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 const PREVIOUS_TOKEN_GRACE_SECONDS = 10;
@@ -99,6 +100,7 @@ class AuthService {
 	}
 
 	public async useImpersonation(instance: string, credential: string, redeem: boolean): Promise<AuthenticationResult & { credential: string }> {
+		requireInfotecHomologEpoch(instance);
 		const parsed = this.parseRefreshToken(credential);
 		await this.ensureImpersonationTable(instance);
 		const hash = this.impersonationHash(parsed.sessionId, parsed.secret);
@@ -163,6 +165,7 @@ class AuthService {
 	}
 
 	public async login(clientName: string, LOGIN: string, SENHA: string, userAgent?: string): Promise<AuthenticationResult> {
+		requireInfotecHomologEpoch(clientName);
 		const FIND_USER_QUERY = `SELECT * FROM operadores WHERE LOGIN = ? AND SENHA = ?`;
 		const user = await instancesService
 			.executeQuery<Array<User>>(clientName, FIND_USER_QUERY, [LOGIN, SENHA])
@@ -186,6 +189,7 @@ class AuthService {
 	}
 
 	public async refresh(instance: string, rawRefreshToken: string, userAgent?: string): Promise<AuthenticationResult> {
+		requireInfotecHomologEpoch(instance);
 		if (!this.refreshEnabled) throw new UnauthenticatedError("refresh sessions are disabled");
 
 		const parsedToken = this.parseRefreshToken(rawRefreshToken);
@@ -314,6 +318,7 @@ class AuthService {
 		if (!decodedToken || typeof decodedToken === "string") throw new UnauthenticatedError("invalid token");
 
 		const session = decodedToken as SessionData;
+		if (session.instance === "infotec") requireInfotecHomologEpoch(session.instance, session.iat ?? Number.NaN);
 		if (
 			typeof session.instance !== "string" ||
 			typeof session.userId !== "number" ||
