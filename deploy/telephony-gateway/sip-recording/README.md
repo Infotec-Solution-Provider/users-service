@@ -14,6 +14,8 @@ Esta opção usa `rtpengine-daemon` 11.5, Kamailio 5.7, Python 3 e FFmpeg no Ubu
 
 Configure o ramal de homologação para passar pelo gateway e teste uma entrada e uma saída. Confirme a reprodução como ADMIN. A associação ao Histórico e à Agenda exige uma tentativa CRM encerrada com correspondência única de SIP Call-ID, ramal e direção. A Monitoria lista as gravações sem correspondência.
 
+Para um cliente SIP como o Zoiper, use o PABX como registrador e configure o gateway como proxy de saída UDP. O cliente precisa alcançar o gateway pela rede privada e usar a origem SIP IP/porta definida em `PEER_IP` e `PEER_PORT`. Acrescente `#!define SIP_REGISTER_CONTACT "IP_PRIVADO_DO_GATEWAY:PORTA"` à configuração do gateway. O Kamailio só encaminha o REGISTER do ramal e do peer configurados. A autenticação SIP continua na central. O Contact registrado na central aponta para o gateway, que devolve ao cliente seu Contact original e o prazo aceito e encaminha as chamadas recebidas e o OPTIONS de qualificação. A conectividade de mídia precisa alcançar as duas redes definidas no coletor.
+
 Para voltar à rota anterior, redirecione os peers e aguarde as chamadas em andamento. Depois, pare primeiro o listener SIP e o RTPEngine, e deixe o coletor concluir as pendências antes de pará-lo. A revogação da chave pode ser feita mantendo o perfil do tenant configurado com a extensão, para permitir a leitura das gravações existentes.
 
 ## Operação opcional com o daemon nativo do RTPEngine
@@ -45,4 +47,4 @@ docker build -f test/Dockerfile -t inpulse-g33-sip-lab .
 docker run --rm --network none inpulse-g33-sip-lab
 ```
 
-O teste usa loopback para os dois peers. Verifica o bloqueio de outro ramal, duas direções de RTP em entrada e saída, finalização do PCAP após o BYE, conversão de PCMU e PCMA para MP3 estéreo e entrega privada em multipart. O receptor devolve HTTP 503 na primeira tentativa. A reinicialização do coletor envia o mesmo áudio e o mesmo identificador sem perder a gravação. Um metadado inválido é preservado em quarentena.
+O teste usa loopback para os dois peers. Verifica o registro do ramal, o desafio de autenticação, o Contact de retorno, o bloqueio de outro ramal, o OPTIONS de qualificação e as duas direções de RTP em entrada e saída. Também valida a finalização do PCAP após o BYE, a conversão de PCMU e PCMA para MP3 estéreo e a entrega privada em multipart. O receptor devolve HTTP 503 na primeira tentativa. A reinicialização do coletor envia o mesmo áudio e o mesmo identificador sem perder a gravação. Um metadado inválido é preservado em quarentena.

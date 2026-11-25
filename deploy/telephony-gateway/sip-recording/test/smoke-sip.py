@@ -63,11 +63,13 @@ def call(first, second, from_user, to_user, label, accepted=True, codec=0):
         fields = [via, f"From: {origin}", f"To: {target}", f"Call-ID: {ident}",
                   "CSeq: 1 INVITE", "Max-Forwards: 70", f"Contact: <sip:{from_user}@{address(uac)}>",
                   "Content-Type: application/sdp"]
-        send(uac, f"INVITE sip:{to_user}@{address(uas)} SIP/2.0", fields, sdp(tx, codec))
+        endpoint = "%s:%d" % gateway if label == "incoming" else address(uas)
+        send(uac, f"INVITE sip:{to_user}@{endpoint} SIP/2.0", fields, sdp(tx, codec))
         if not accepted:
             receive(uac, "SIP/2.0 403")
             return
         invite = receive(uas, "INVITE ")
+        assert invite.startswith(f"INVITE sip:{to_user}@{address(uas)} SIP/2.0")
         routes = headers(invite, "Record-Route")
         assert routes, "Record-Route ausente"
         answer = [f"Via: {value}" for value in headers(invite, "Via")]
@@ -111,7 +113,8 @@ def call(first, second, from_user, to_user, label, accepted=True, codec=0):
         print(f"{label}: INVITE, ACK e BYE SIP, áudio em ambos os sentidos e arquivo PCAP encerrado")
 
 
-call("127.0.0.2", "127.0.0.3", "5555", "2000", "denied", accepted=False)
-call("127.0.0.2", "127.0.0.3", "1000", "2000", "outgoing")
-call("127.0.0.3", "127.0.0.2", "2000", "1000", "incoming", codec=8)
-assert len(list((spool / "metadata").glob("*.txt"))) == 2
+if __name__ == "__main__":
+    call("127.0.0.2", "127.0.0.3", "5555", "2000", "denied", accepted=False)
+    call("127.0.0.2", "127.0.0.3", "1000", "2000", "outgoing")
+    call("127.0.0.3", "127.0.0.2", "2000", "1000", "incoming", codec=8)
+    assert len(list((spool / "metadata").glob("*.txt"))) == 2
