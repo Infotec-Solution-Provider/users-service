@@ -9,7 +9,9 @@ import {
 } from "../services/telephony-gateway";
 import { buildWebrtcConfig, resolveSipIdentity, WebrtcSettings, WebrtcTenantConfig } from "../services/webrtc-config";
 import webrtcSettingsService from "../services/webrtc-settings.service";
-import { readDialingPolicy, saveDialingPolicy } from "../services/dialing-policy.service";
+import {
+  readDialingParameters, readDialingPolicy, saveDialingParameters, saveDialingPolicy,
+} from "../services/dialing-policy.service";
 
 const router = Router();
 
@@ -60,6 +62,16 @@ router.get("/telephony/dialing-policy", isAuthenticated, isAdmin, async (req, re
 router.put("/telephony/dialing-policy", isAuthenticated, isAdmin, async (req, res) => {
   noStore(res);
   res.json({ data: await saveDialingPolicy(req.session.instance, req.session.userId, req.body) });
+});
+
+router.get("/telephony/dialing-parameters", isAuthenticated, isAdmin, async (req, res) => {
+  noStore(res);
+  res.json({ data: await readDialingParameters(req.session.instance) });
+});
+
+router.put("/telephony/dialing-parameters", isAuthenticated, isAdmin, async (req, res) => {
+  noStore(res);
+  res.json({ data: await saveDialingParameters(req.session.instance, req.body) });
 });
 
 router.get("/telephony/automatic-connection", isAuthenticated, async (req, res) => {

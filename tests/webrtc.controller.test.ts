@@ -3,10 +3,11 @@ import express from "express";
 import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ recoverSessionData: vi.fn(), getSipConfigByOperator: vi.fn(), get: vi.fn(), getEnabled: vi.fn(), save: vi.fn() }));
+const mocks = vi.hoisted(() => ({ recoverSessionData: vi.fn(), getSipConfigByOperator: vi.fn(), get: vi.fn(), getEnabled: vi.fn(), save: vi.fn(), executeQuery: vi.fn() }));
 vi.mock("../src/services/auth.service", () => ({ default: { recoverSessionData: mocks.recoverSessionData } }));
 vi.mock("../src/services/users.service", () => ({ default: { getSipConfigByOperator: mocks.getSipConfigByOperator } }));
 vi.mock("../src/services/webrtc-settings.service", () => ({ default: { get: mocks.get, getEnabled: mocks.getEnabled, save: mocks.save } }));
+vi.mock("../src/services/instances.service", () => ({ default: { executeQuery: mocks.executeQuery } }));
 import router from "../src/controllers/webrtc.controller";
 
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllEnvs(); });
@@ -91,6 +92,41 @@ describe("administrative WebRTC settings", () => {
     expect(mocks.save).toHaveBeenCalledExactlyOnceWith("tenant-a", 7, payload);
   });
 });
+describe("administrative dialing parameters", () => {
+  const path = "/api/telephony/dialing-parameters";
+  const previous = { localDdd: "51", carrier: null, intervalSeconds: 5 };
+  const parameters = { localDdd: "11", carrier: "00", intervalSeconds: 0 };
+
+  it.each(["GET", "PUT"])("requires ADMIN for %s", async method => {
+    expect((await request(path, undefined, method)).status).toBe(401);
+    mocks.recoverSessionData.mockResolvedValue({ instance: "tenant-a", userId: 7, role: "USER" });
+    expect((await request(path, "test", method)).status).toBe(403);
+    expect(mocks.executeQuery).not.toHaveBeenCalled();
+  });
+
+  it("reads the existing parameters and binds changes to the session tenant", async () => {
+    mocks.recoverSessionData.mockResolvedValue({ instance: "tenant-a", userId: 7, role: "ADMIN" });
+    mocks.executeQuery.mockResolvedValueOnce([{ DDD_LOCAL: "51", OPERADORA_LOCAL: null, INTERVALO_CHAMADAS: 5 }]);
+    const loaded = await request(path, "test");
+    expect(loaded.body.data).toEqual(previous);
+    expect(loaded.cache).toContain("no-store");
+    mocks.executeQuery.mockResolvedValueOnce({ affectedRows: 1 });
+    const saved = await request(path, "test", "PUT", { ...parameters, previous, instance: "tenant-b" });
+    expect(saved.status).toBe(200);
+    expect(saved.body.data).toEqual(parameters);
+    expect(mocks.executeQuery).toHaveBeenLastCalledWith(
+      "tenant-a", expect.stringContaining("UPDATE parametros"), ["11", "00", 0, "51", null, 5],
+    );
+  });
+
+  it("rejects an unsupported interval before writing", async () => {
+    mocks.recoverSessionData.mockResolvedValue({ instance: "tenant-a", userId: 7, role: "ADMIN" });
+    const result = await request(path, "test", "PUT", { ...parameters, intervalSeconds: 86401, previous });
+    expect(result.status).toBe(400);
+    expect(mocks.executeQuery).not.toHaveBeenCalled();
+  });
+});
+
 describe("gateway mode", () => {
   it("hands the browser the gateway URL with a signed token and the PBX as SIP domain", async () => {
     stubGateway();
