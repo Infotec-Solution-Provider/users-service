@@ -11,6 +11,7 @@ import webrtcRouter from "./controllers/webrtc.controller";
 import adminAuthorizationRouter from "./admin/authorization";
 import { createAdminRouter } from "./admin/router";
 import { adminParserError } from "./admin/parser-error";
+import { userRegistrationRouter, userRegistrationParserError } from "./controllers/user-registration.controller";
 dotenv.config();
 
 const app = express();
@@ -38,6 +39,7 @@ app.use("/api", webrtcRouter);
 app.use("/api", adminAuthorizationRouter);
 app.use("/api", createAdminRouter());
 app.use(adminParserError);
+app.use("/api/crm/user-registration", userRegistrationRouter, userRegistrationParserError);
 
 app.use((err: Error, req: Request, _res: Response, next: NextFunction) => {
   Logger.error(req.url, err);
