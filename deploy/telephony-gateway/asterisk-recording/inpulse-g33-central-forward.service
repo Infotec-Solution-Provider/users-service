@@ -1,0 +1,14 @@
+[Unit]
+Description=InPulse delivery for Asterisk extension 2010
+After=network.target
+
+[Service]
+Type=simple
+UMask=0077
+ExecStart=/usr/bin/python -u /var/lib/inpulse-g33-central/forward.py
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
