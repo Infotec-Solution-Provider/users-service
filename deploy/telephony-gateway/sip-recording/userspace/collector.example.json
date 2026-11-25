@@ -1,0 +1,10 @@
+{
+  "spool": "/var/spool/inpulse-sip-recording",
+  "endpoint": "http://127.0.0.1:7102/api/internal/telephony/recordings",
+  "tenant": "infotec",
+  "extension": "2010",
+  "key_file": "/etc/inpulse-sip-recording/recorder.key",
+  "spool_timezone": "UTC",
+  "peer_media": "192.0.2.20/32",
+  "pbx_media": "192.0.2.30/32"
+}

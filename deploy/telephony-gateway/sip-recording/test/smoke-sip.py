@@ -38,21 +38,22 @@ def receive(sock, prefix):
             raise AssertionError(data.splitlines()[0])
 
 
-def sdp(sock):
+def sdp(sock, codec):
     host, port = sock.getsockname()
+    name = {0: "PCMU", 8: "PCMA"}[codec]
     return "\r\n".join(["v=0", f"o=- 1 1 IN IP4 {host}", "s=Call",
-                        f"c=IN IP4 {host}", "t=0 0", f"m=audio {port} RTP/AVP 0",
-                        "a=rtpmap:0 PCMU/8000", ""])
+                        f"c=IN IP4 {host}", "t=0 0", f"m=audio {port} RTP/AVP {codec}",
+                        f"a=rtpmap:{codec} {name}/8000", ""])
 
 
-def media_address(message):
+def media_address(message, codec):
     return (
         re.search(r"^c=IN IP4 ([0-9.]+)", message, re.MULTILINE)[1],
-        int(re.search(r"^m=audio (\d+) RTP/AVP 0", message, re.MULTILINE)[1]),
+        int(re.search(rf"^m=audio (\d+) RTP/AVP {codec}", message, re.MULTILINE)[1]),
     )
 
 
-def call(first, second, from_user, to_user, label, accepted=True):
+def call(first, second, from_user, to_user, label, accepted=True, codec=0):
     with udp(first, 5060) as uac, udp(second, 5060) as uas, udp(first, 40000) as tx, udp(second, 40000) as rx:
         ident = f"g33-{label}@test"
         origin = f"<sip:{from_user}@{address(uac)}>;tag=sender"
@@ -62,7 +63,7 @@ def call(first, second, from_user, to_user, label, accepted=True):
         fields = [via, f"From: {origin}", f"To: {target}", f"Call-ID: {ident}",
                   "CSeq: 1 INVITE", "Max-Forwards: 70", f"Contact: <sip:{from_user}@{address(uac)}>",
                   "Content-Type: application/sdp"]
-        send(uac, f"INVITE sip:{to_user}@{address(uas)} SIP/2.0", fields, sdp(tx))
+        send(uac, f"INVITE sip:{to_user}@{address(uas)} SIP/2.0", fields, sdp(tx, codec))
         if not accepted:
             receive(uac, "SIP/2.0 403")
             return
@@ -73,9 +74,9 @@ def call(first, second, from_user, to_user, label, accepted=True):
         answer += [f"From: {origin}", f"To: {recipient}", f"Call-ID: {ident}", "CSeq: 1 INVITE",
                    f"Contact: <sip:{to_user}@{address(uas)}>", "Content-Type: application/sdp"]
         answer += [f"Record-Route: {value}" for value in routes]
-        send(uas, "SIP/2.0 200 OK", answer, sdp(rx))
+        send(uas, "SIP/2.0 200 OK", answer, sdp(rx, codec))
         confirmed = receive(uac, "SIP/2.0 200")
-        left, right = media_address(confirmed), media_address(invite)
+        left, right = media_address(confirmed, codec), media_address(invite, codec)
         assert left[0] == right[0] == gateway[0] and left != right, (left, right)
 
         def dialog(method, sequence):
@@ -88,7 +89,7 @@ def call(first, second, from_user, to_user, label, accepted=True):
 
         for sequence in range(1, 17):
             for stream, dest, ssrc, sample in [(tx, left, 1515, b"a"), (rx, right, 2525, b"b")]:
-                payload = struct.pack("!BBHII", 0x80, 0, sequence, 160 * sequence, ssrc) + sample * 160
+                payload = struct.pack("!BBHII", 0x80, codec, sequence, 160 * sequence, ssrc) + sample * 160
                 stream.sendto(payload, dest)
             time.sleep(0.02)
         assert tx.recv(2048)[-160:] == b"b" * 160
@@ -112,5 +113,5 @@ def call(first, second, from_user, to_user, label, accepted=True):
 
 call("127.0.0.2", "127.0.0.3", "5555", "2000", "denied", accepted=False)
 call("127.0.0.2", "127.0.0.3", "1000", "2000", "outgoing")
-call("127.0.0.3", "127.0.0.2", "2000", "1000", "incoming")
+call("127.0.0.3", "127.0.0.2", "2000", "1000", "incoming", codec=8)
 assert len(list((spool / "metadata").glob("*.txt"))) == 2

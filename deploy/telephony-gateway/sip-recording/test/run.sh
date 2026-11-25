@@ -1,5 +1,7 @@
 #!/bin/sh
 set -eu
+umask 077
+export TZ=UTC
 sed -e 's/192\.0\.2\.10/127.0.0.1/g' \
     -e 's/192\.0\.2\.20/127.0.0.2/g' \
     -e 's/192\.0\.2\.30/127.0.0.3/g' peers.example.cfg > peers.cfg
@@ -15,3 +17,4 @@ if ! python3 /lab/smoke-sip.py /lab/spool; then
     tail -30 /lab/rtpengine.log
     exit 1
 fi
+python3 /lab/smoke-collector.py /lab/spool
