@@ -103,3 +103,11 @@ Na pasta `deploy/telephony-gateway`, sem apontar para nenhuma central:
 docker build -f homolog/validate.Dockerfile -t inpulse-homolog-telephony-validation .
 docker run --rm inpulse-homolog-telephony-validation
 ```
+
+## Gravação seletiva da telefonia web
+
+Com `GW_RECORDING` definido no Kamailio, o WebSocket solicita a política de gravação ao `users-service`. Defina `TELEPHONY_GATEWAY_RECORDING_SCOPE=infotec:2:2000` no `homolog-users` para autorizar o tenant Infotec, o operador 2 e o ramal 2000. O autorizador confirma que o ramal continua associado ao operador. O Kamailio inicia a captura quando o primeiro INVITE desse canal é aceito.
+
+Configure o RTPEngine com `recording-dir` privado, `recording-method = pcap` e `recording-format = raw`. O serviço do RTPEngine deve ter acesso de escrita ao diretório. Execute o coletor de `sip-recording/userspace` com `--config` e `match_destination: true`. Em `peer_media` e `pbx_media`, use respectivamente os endereços locais da interface pública e da interface privada do RTPEngine. O coletor recebe os pacotes de entrada após a decodificação do transporte e converte áudio G.711 em MP3. Configure a ingestão do `homolog-customers` com uma credencial dedicada ao mesmo ramal. `TELEPHONY_RECORDING_GATEWAYS_JSON` aceita uma lista de pares `extension` e `key` por tenant.
+
+No ambiente descartável de validação, `GW_TEST_RECORDING=1` testa o INVITE com e sem autorização de captura e confere a identidade gravada nos metadados. Aplique a configuração quando a fila de sessões do RTPEngine estiver vazia. O reinício do Kamailio encerra as conexões WebSocket existentes, que serão restabelecidas pelos clientes.

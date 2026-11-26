@@ -86,10 +86,11 @@ def g711_packet(ip):
     if not 0 < end - offset <= SAMPLE_RATE:
         return None
     tick, ssrc = struct.unpack_from("!II", rtp, 4)
-    return ipaddress.IPv4Address(ip[12:16]), source_port, ssrc, tick, PCM[codec], rtp[offset:end]
+    endpoints = (ipaddress.IPv4Address(ip[12:16]), ipaddress.IPv4Address(ip[16:20]))
+    return endpoints, source_port, ssrc, tick, PCM[codec], rtp[offset:end]
 
 
-def render(capture, output, side_networks):
+def render(capture, output, side_networks, match_destination=False):
     if capture.stat().st_size > MAX_CAPTURE_BYTES:
         raise InvalidCapture("PCAP excede o limite")
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".pcm-") as temp, ExitStack() as stack:
@@ -103,13 +104,14 @@ def render(capture, output, side_networks):
             packet = g711_packet(ip)
             if packet is None:
                 continue
-            origin, port, ssrc, tick, table, payload = packet
-            side = next((idx for idx, network in enumerate(side_networks) if origin in network), None)
+            endpoints, port, ssrc, tick, table, payload = packet
+            address = endpoints[1] if match_destination else endpoints[0]
+            side = next((idx for idx, network in enumerate(side_networks) if address in network), None)
             if side is None:
                 continue
             if answered is None:
                 answered = stamp
-            first_tick, first_stamp = starts.setdefault((origin, port, ssrc), (tick, stamp))
+            first_tick, first_stamp = starts.setdefault((endpoints, port, ssrc), (tick, stamp))
             delta = ((tick - first_tick + 2**31) % 2**32) - 2**31
             sample = round((first_stamp - answered) * SAMPLE_RATE) + delta
             if sample < 0:

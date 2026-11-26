@@ -71,6 +71,7 @@ class Config:
     keyfile: Path
     timezone: ZoneInfo
     side_networks: tuple
+    match_destination: bool = False
 
     @classmethod
     def load(cls, filename):
@@ -88,10 +89,13 @@ class Config:
         networks = tuple(ipaddress.IPv4Network(data[field]) for field in ("peer_media", "pbx_media"))
         if networks[0].overlaps(networks[1]):
             raise ValueError("As redes de mídia dos dois peers devem ser distintas")
+        match_destination = data.get("match_destination", False)
+        if not isinstance(match_destination, bool):
+            raise ValueError("match_destination deve ser booleano")
         keyfile = Path(data["key_file"])
         private_key(keyfile)
         return cls(private_directory(spool), data["endpoint"], data["tenant"], data["extension"],
-                   keyfile, ZoneInfo(data["spool_timezone"]), networks)
+                   keyfile, ZoneInfo(data["spool_timezone"]), networks, match_destination)
 
 
 @dataclass(frozen=True)
@@ -195,7 +199,7 @@ class Collector:
             with tempfile.TemporaryDirectory(dir=self.cache, prefix=".prepare-") as temp:
                 stage = Path(temp) / "converted"
                 stage.mkdir(mode=0o700)
-                answered = render(recording.capture, stage / "mix.mp3", self.config.side_networks)
+                answered = render(recording.capture, stage / "mix.mp3", self.config.side_networks, self.config.match_destination)
                 (stage / "answered").write_text(f"{answered:.6f}\n")
                 for artifact in stage.iterdir():
                     with artifact.open("rb") as file:

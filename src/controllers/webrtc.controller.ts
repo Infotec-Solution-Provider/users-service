@@ -84,6 +84,7 @@ router.get("/telephony/automatic-connection", isAuthenticated, async (req, res) 
 /**
  * Called by the Kamailio gateway during the WebSocket handshake (see deploy/telephony-gateway).
  * Answers "sipUser:host:port" as plain text so the gateway binds the connection to one extension and one PBX.
+ * Gateways requesting recording authorization receive an optional fourth field with the allowed extension.
  * The tenant settings are read again, so disabling the tenant or changing its PBX invalidates older tokens.
  */
 router.get("/telephony/gateway/authorize", async (req, res) => {
@@ -106,7 +107,20 @@ router.get("/telephony/gateway/authorize", async (req, res) => {
   if (!settings.enabled || settings.mode !== "gateway" || current?.host !== claims.host || current.port !== claims.port) {
     return res.status(403).send("denied");
   }
-  return res.status(200).send(`${claims.sipUser}:${claims.host}:${claims.port}`);
+  const binding = `${claims.sipUser}:${claims.host}:${claims.port}`;
+  const scope = process.env["TELEPHONY_GATEWAY_RECORDING_SCOPE"];
+  if (req.query["recording"] === "1" && /^\d{1,32}$/.test(claims.sipUser) &&
+      scope === `${claims.instance}:${claims.userId}:${claims.sipUser}`) {
+    try {
+      const sip = await usersService.getSipConfigByOperator(claims.instance, claims.userId);
+      if (sip?.RAMAL_SIP?.trim() === claims.sipUser && resolveSipIdentity(sip).sipUser === claims.sipUser) {
+        return res.status(200).send(`${binding}:${claims.sipUser}`);
+      }
+    } catch {
+      // A recording policy lookup failure leaves the ordinary phone binding available.
+    }
+  }
+  return res.status(200).send(binding);
 });
 
 export default router;

@@ -158,6 +158,22 @@ describe("gateway mode", () => {
 describe("gateway authorization endpoint", () => {
   const authorize = (token: string, key = gatewayEnv.TELEPHONY_GATEWAY_API_KEY) =>
     request(`/api/telephony/gateway/authorize?token=${encodeURIComponent(token)}`, undefined, "GET", undefined, { "X-Telephony-Gateway-Key": key });
+  it("marks only the current SIP extension of the authorized tenant and operator for recording", async () => {
+    const token = await gatewayToken();
+    mocks.get.mockResolvedValue(gatewaySettings);
+    const recording = () => request(`/api/telephony/gateway/authorize?recording=1&token=${encodeURIComponent(token)}`,
+      undefined, "GET", undefined, { "X-Telephony-Gateway-Key": gatewayEnv.TELEPHONY_GATEWAY_API_KEY });
+    const binding = "4003:172.22.75.124:5060";
+    vi.stubEnv("TELEPHONY_GATEWAY_RECORDING_SCOPE", "tenant-b:7:4003");
+    expect((await recording()).body).toBe(binding);
+    vi.stubEnv("TELEPHONY_GATEWAY_RECORDING_SCOPE", "tenant-a:42:4003");
+    expect((await recording()).body).toBe(binding);
+    vi.stubEnv("TELEPHONY_GATEWAY_RECORDING_SCOPE", "tenant-a:7:4003");
+    expect((await authorize(token)).body).toBe(binding);
+    expect((await recording()).body).toBe(`${binding}:4003`);
+    mocks.getSipConfigByOperator.mockResolvedValue({ ...operatorSip, RAMAL_SIP: "2010" });
+    expect((await recording()).body).toBe(binding);
+  });
   it("binds a valid token to its extension and PBX", async () => {
     const token = await gatewayToken();
     mocks.get.mockResolvedValue(gatewaySettings);
