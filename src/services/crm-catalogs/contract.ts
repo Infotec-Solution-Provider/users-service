@@ -67,7 +67,7 @@ export function snapshot(input: unknown, spec: CatalogDefinition): Row {
 }
 export function create(input: unknown, spec: CatalogDefinition): Row {
   const data = object(input, ["CODIGO", ...Object.keys(spec.fields)]);
-  const result: Row = { CODIGO: integer(data["CODIGO"], true) };
+  const result: Row = Object.hasOwn(data, "CODIGO") ? { CODIGO: integer(data["CODIGO"], true) } : {};
   if (typeof data["DESCRICAO"] !== "string") return invalid("Informe a descrição.");
   for (const [key, value] of Object.entries(spec.fields)) result[key] = Object.hasOwn(data, key) ? field(data[key], value) : value.default;
   return result;

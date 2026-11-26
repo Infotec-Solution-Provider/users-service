@@ -11,6 +11,10 @@ function acknowledged(result: { affectedRows?: unknown }): number {
 const changed = () => new CatalogError(409, "CRM_CATALOG_CHANGED", "O registro foi alterado. Recarregue os dados para continuar.");
 const missing = () => new CatalogError(404, "CRM_CATALOG_NOT_FOUND", "Registro não encontrado.");
 
+function codeSource(table: string) {
+  return `(SELECT GREATEST(COALESCE(MAX(CODIGO),0),0)+1 AS nextCode FROM \`${table}\`) AS allocation`;
+}
+
 export class CrmCatalogsService {
   private readonly locks = new Map<string, Promise<void>>();
   constructor(private readonly execute: ExecuteQuery = executeQuery, private readonly assign = writeExtension) {}
@@ -64,10 +68,23 @@ export class CrmCatalogsService {
   async create(session: unknown, name: string, input: unknown, query: unknown = {}) {
     admin(session); const spec = definition(name), data = create(input, spec); object(query, []);
     return this.safe(async () => {
-      const fields = Object.keys(data), code = Number(data["CODIGO"]);
-      const result = await this.execute<{ affectedRows: number }>(session.instance, `INSERT INTO \`${spec.table}\` (${fields.map(key => `\`${key}\``).join(",")}) SELECT ${fields.map(() => "?").join(",")} FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM \`${spec.table}\` WHERE DESCRICAO=?)`, [...Object.values(data), data["DESCRICAO"]]);
+      const allocateCode = !Object.hasOwn(data, "CODIGO");
+      const fields = Object.keys(data);
+      const columns = fields.map(key => `\`${key}\``);
+      const values = fields.map(() => "?");
+      if (allocateCode) {
+        columns.unshift("CODIGO");
+        values.unshift("LAST_INSERT_ID(nextCode)");
+      }
+      const result = await this.execute<{ affectedRows: number; insertId: number }>(
+        session.instance,
+        `INSERT INTO \`${spec.table}\` (${columns.join(",")}) SELECT ${values.join(",")} FROM ${allocateCode ? codeSource(spec.table) : "DUAL"} WHERE ${allocateCode ? "nextCode <= 2147483647 AND " : ""}NOT EXISTS (SELECT 1 FROM \`${spec.table}\` WHERE DESCRICAO=?)`,
+        [...Object.values(data), data["DESCRICAO"]],
+      );
       if (result?.affectedRows === 0) throw new CatalogError(409, "CRM_CATALOG_DUPLICATE_DESCRIPTION", "Já existe um cadastro com esta descrição.");
       if (acknowledged(result) !== 1) throw new Error("Invalid insert");
+      const code = allocateCode ? result.insertId : Number(data["CODIGO"]);
+      if (!Number.isInteger(code) || code < 1 || code > 2147483647) throw new Error("Invalid catalog identity");
       this.observe(session, `${name}.create`, code, fields);
       const row = await this.row(session.instance, spec, code); if (!row) throw new Error("Created row unavailable"); return row;
     }, true);
@@ -109,10 +126,20 @@ export class CrmCatalogsService {
     });
   }
   async addMember(session: unknown, rawId: unknown, input: unknown, query: unknown = {}) {
-    admin(session); const group = id(rawId), data = object(input, ["CODIGO", "OPERADOR"]), code = integer(data["CODIGO"], true), operator = integer(data["OPERADOR"], true); object(query, []);
+    admin(session); const group = id(rawId), data = object(input, ["CODIGO", "OPERADOR"]), requestedCode = Object.hasOwn(data, "CODIGO") ? integer(data["CODIGO"], true) : undefined, operator = integer(data["OPERADOR"], true); object(query, []);
     return this.locked(`${session.instance}:${group}`, () => this.safe(async () => {
-      const result = await this.execute<{ affectedRows: number }>(session.instance, "INSERT INTO gruposxoperadores (CODIGO,GRUPO,OPERADOR) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM grupos_operador WHERE CODIGO=?) AND EXISTS (SELECT 1 FROM operadores WHERE CODIGO=?) AND NOT EXISTS (SELECT 1 FROM gruposxoperadores WHERE GRUPO=? AND OPERADOR=?)", [code, group, operator, group, operator, group, operator]);
+      const allocation = requestedCode === undefined;
+      const insertSource = allocation
+        ? `LAST_INSERT_ID(nextCode),?,? FROM ${codeSource("gruposxoperadores")} WHERE nextCode <= 2147483647 AND`
+        : "?,?,? FROM DUAL WHERE";
+      const result = await this.execute<{ affectedRows: number; insertId: number }>(
+        session.instance,
+        `INSERT INTO gruposxoperadores (CODIGO,GRUPO,OPERADOR) SELECT ${insertSource} EXISTS (SELECT 1 FROM grupos_operador WHERE CODIGO=?) AND EXISTS (SELECT 1 FROM operadores WHERE CODIGO=?) AND NOT EXISTS (SELECT 1 FROM gruposxoperadores WHERE GRUPO=? AND OPERADOR=?)`,
+        [...(requestedCode === undefined ? [] : [requestedCode]), group, operator, group, operator, group, operator],
+      );
       if (!acknowledged(result)) throw new CatalogError(409, "CRM_GROUP_MEMBER_UNAVAILABLE", "Grupo ou usuário indisponível, ou usuário já associado. Recarregue os dados.");
+      const code = requestedCode ?? result.insertId;
+      if (!Number.isInteger(code) || code < 1 || code > 2147483647) throw new Error("Invalid group membership identity");
       this.observe(session, "user-groups.member.add", code, ["GRUPO", "OPERADOR"]); return { CODIGO: code, GRUPO: group, OPERADOR: operator };
     }, true));
   }

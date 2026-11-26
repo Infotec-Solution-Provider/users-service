@@ -6,7 +6,7 @@ As rotas `/api/crm/*` abaixo exigem sessão válida e papel ADMIN, derivam a ins
 
 `GET /crm/{user-groups|shifts|pause-reasons}` aceita `page`, `perPage` (1 a 100), `CODIGO`, `DESCRICAO`, `sortBy` e `sortDirection=asc|desc`, retorna `{data,page:{current,totalRows}}`. Busca textual é literal, com `%`, `_` e `!` escapados. `GET /:id` retorna `{data}`.
 
-`POST` recebe `CODIGO` inteiro positivo informado pelo administrador e campos editáveis; não usa MAX+1. Descrição é obrigatória e não vazia. `PATCH /:id` recebe `{changes,expected}` com campos alterados e snapshot completo dos campos editáveis, sem CODIGO. `DELETE /:id` recebe `{expected}`. PATCH distingue omissão, null e zero. Códigos históricos, inclusive zero/negativos, permanecem acessíveis para manutenção.
+`POST` recebe os campos editáveis e gera um código positivo quando `CODIGO` é omitido. Chamadas legadas podem enviar um código positivo explícito. Descrição é obrigatória e não vazia. `PATCH /:id` recebe `{changes,expected}` com campos alterados e snapshot completo dos campos editáveis, sem CODIGO. `DELETE /:id` recebe `{expected}`. PATCH distingue omissão, null e zero. Códigos históricos, inclusive zero/negativos, permanecem acessíveis para manutenção.
 
 | Rota | Tabela/campos editáveis | Referência que impede exclusão |
 |---|---|---|
@@ -18,7 +18,7 @@ As descrições novas aceitam caracteres imprimíveis Latin1; não representam s
 
 ## Grupos e associação de expediente
 
-`GET /crm/user-groups/:id/members` retorna `{data:[{CODIGO,GRUPO,OPERADOR,OPERADOR_NOME,OPERADOR_ATIVO}]}`. `POST` recebe `{CODIGO,OPERADOR}` com códigos positivos explícitos. A inclusão exige grupo e operador existentes e evita par já associado. `DELETE /crm/user-groups/:groupId/members/:id` recebe `{expected:{OPERADOR}}`, inclusive null para referências históricas. Não altera setores, grupos de clientes ou privilégios de acesso.
+`GET /crm/user-groups/:id/members` retorna `{data:[{CODIGO,GRUPO,OPERADOR,OPERADOR_NOME,OPERADOR_ATIVO}]}`. `POST` recebe `{OPERADOR}` com um código positivo e gera o identificador do vínculo. Chamadas legadas podem informar `CODIGO` explicitamente. A inclusão exige grupo e operador existentes e evita par já associado. `DELETE /crm/user-groups/:groupId/members/:id` recebe `{expected:{OPERADOR}}`, inclusive null para referências históricas. Não altera setores, grupos de clientes ou privilégios de acesso.
 
 `PATCH /crm/users/:id/shift` recebe `{HORARIO:numeroPositivo|null,expected:{HORARIO:numero|null}}` e retorna `{data:{CODIGO,HORARIO}}`. Null limpa a associação; zero histórico é preservado no snapshot e não criado como referência nova. A existência do expediente participa da mesma instrução UPDATE. O endpoint genérico de usuários não aceita alterar HORARIO, CODIGO ou chaves SQL; após cadastro inicial, o expediente é associado por essa operação específica.
 
@@ -26,7 +26,7 @@ As descrições novas aceitam caracteres imprimíveis Latin1; não representam s
 
 `GET /crm/sales-types` aceita page/perPage/ID/NOME e retorna o envelope comum. Cada linha inclui ID_COUNT, número de registros que compartilham o ID conforme a collation do CRM. O nome de tela recomendado é “Vendas — Cadastro legado”; PAGAMENTO é um decimal sem unidade presumida, sem moeda, percentual ou cálculo de remuneração.
 
-`GET /crm/sales-types/:id` retorna registro apenas se o ID identifica uma linha. `POST` recebe `{ID:string<=4,NOME:string<=30,PAGAMENTO:stringDecimal}`. Preserva zeros do ID e aceita decimal exato entre -99.99 e 99.99. `PATCH /:id` recebe `{changes:{NOME?,PAGAMENTO?},expected:{ID,NOME,PAGAMENTO}}`; ID é imutável. `DELETE /:id` recebe `{expected:{ID,NOME,PAGAMENTO}}`. IDs duplicados bloqueiam edição/exclusão. Não migra nem impõe chave única a dados legados. Todas as mutações por snapshot atingem no máximo uma linha (`LIMIT 1`). `compras` continua sendo a fonte das vendas transacionais, em outro domínio; não há associação inventada com operadores.
+`GET /crm/sales-types/:id` retorna registro apenas se o ID identifica uma linha. `POST` recebe `{NOME:string<=30,PAGAMENTO:stringDecimal}` e atribui o primeiro ID decimal livre de 1 a 9999. Chamadas legadas podem incluir `ID:string<=4`, com preservação de zeros. O pagamento aceita decimal exato entre -99.99 e 99.99. `PATCH /:id` recebe `{changes:{NOME?,PAGAMENTO?},expected:{ID,NOME,PAGAMENTO}}`; ID é imutável. `DELETE /:id` recebe `{expected:{ID,NOME,PAGAMENTO}}`. IDs duplicados bloqueiam edição/exclusão. Não migra nem impõe chave única a dados legados. Todas as mutações por snapshot atingem no máximo uma linha (`LIMIT 1`). `compras` continua sendo a fonte das vendas transacionais, em outro domínio; não há associação inventada com operadores.
 
 ## Concorrência e confirmação
 

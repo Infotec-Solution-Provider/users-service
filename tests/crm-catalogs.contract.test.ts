@@ -7,7 +7,8 @@ describe("CRM catalog contracts", () => {
   it("requires admin independently of router", () => expect(() => admin({ instance: "a", userId: 1, role: "ATIVO" })).toThrow(expect.objectContaining({ status: 403 })));
   it.each(["-1", "0", "2147483647", "-2147483648"])("preserves historical identity %s", value => expect(id(value)).toBe(Number(value)));
   it.each(["1 OR 1", "01", "+1", " 1", "2147483648", "1.1", null])("rejects malformed identity %s", value => expect(() => id(value)).toThrow());
-  it("requires explicit positive creation code and trims name", () => {
+  it("accepts omitted code and validates an explicitly supplied positive code", () => {
+    expect(create({ DESCRICAO: "  Açúcar  " }, group)).toEqual({ DESCRICAO: "Açúcar" });
     expect(create({ CODIGO: 32, DESCRICAO: "  Açúcar  " }, group)).toEqual({ CODIGO: 32, DESCRICAO: "Açúcar" });
     for (const CODIGO of [undefined, 0, -1, "1", 1.5]) expect(() => create({ CODIGO, DESCRICAO: "a" }, group)).toThrow();
   });

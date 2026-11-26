@@ -60,10 +60,38 @@ export class SalesTypesService {
     return this.safe(async () => { const rows = await this.rows(session.instance, code); if (!rows.length) throw new CatalogError(404, "CRM_SALES_TYPE_NOT_FOUND", "Cadastro de venda não encontrado."); if (rows.length > 1) throw changed(); return rows[0]!; });
   }
   async create(session: unknown, input: unknown, query: unknown = {}) {
-    admin(session); const row = snapshot(input); object(query, []);
+    admin(session); const data = object(input, ["ID", "NOME", "PAGAMENTO"]); object(query, []);
+    const requestedId = Object.hasOwn(data, "ID") ? text(data["ID"], 4) : undefined;
+    const name = text(data["NOME"], 30), payment = amount(data["PAGAMENTO"]);
     return this.locked(() => this.safe(async () => {
-      const result = await this.execute<{ affectedRows: number }>(session.instance, "INSERT INTO vendas (ID,NOME,PAGAMENTO) SELECT ?,?,? WHERE NOT EXISTS (SELECT 1 FROM vendas WHERE ID=?)", [row.ID, row.NOME, row.PAGAMENTO, row.ID]);
+      // Pick the first free decimal ID without changing historic text IDs.
+      const result = requestedId === undefined
+        ? await this.execute<{ affectedRows: number; insertId: number }>(
+            session.instance,
+            `INSERT INTO vendas (ID,NOME,PAGAMENTO)
+             SELECT CAST(LAST_INSERT_ID(MIN(candidate.code)) AS CHAR),?,?
+             FROM (
+               SELECT 1 AS code
+               UNION
+               SELECT CAST(ID AS UNSIGNED)+1 FROM vendas
+               WHERE RTRIM(ID) REGEXP '^[1-9][0-9]{0,3}$' AND RTRIM(ID) <> '9999'
+             ) AS candidate
+             LEFT JOIN vendas AS existing ON existing.ID=CAST(candidate.code AS CHAR)
+             WHERE existing.ID IS NULL
+             HAVING MIN(candidate.code) IS NOT NULL`,
+            [name, payment],
+          )
+        : await this.execute<{ affectedRows: number; insertId: number }>(
+            session.instance,
+            "INSERT INTO vendas (ID,NOME,PAGAMENTO) SELECT ?,?,? FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM vendas WHERE ID=?)",
+            [requestedId, name, payment, requestedId],
+          );
+      if (requestedId === undefined && result?.affectedRows === 0)
+        throw new CatalogError(409, "CRM_SALES_TYPE_CODES_EXHAUSTED", "Todos os códigos automáticos do catálogo de vendas estão em uso.");
       if (result?.affectedRows !== 1) throw changed();
+      const assignedId = requestedId ?? String(result.insertId);
+      if (requestedId === undefined && !/^[1-9]\d{0,3}$/.test(assignedId)) throw new Error("Invalid sales type identity");
+      const row = { ID: assignedId, NOME: name, PAGAMENTO: payment };
       this.observe(session, "sales-types.create", row.ID, ["ID", "NOME", "PAGAMENTO"]); return row;
     }, true));
   }

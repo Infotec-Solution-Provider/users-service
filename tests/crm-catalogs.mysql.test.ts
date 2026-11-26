@@ -15,7 +15,17 @@ mysqlSuite("real MySQL legacy catalogs, two tenants and two connection charsets"
     try { const [rows] = await connections.get(instance).query(sql, params); return rows; }
     catch (error: any) { if (error.code === "ER_DUP_ENTRY") throw new TenantQueryError("TENANT_DUPLICATE_KEY"); throw error; }
   };
-  const service = new CrmCatalogsService(execute), sales = new SalesTypesService(execute), session = (instance: string) => ({ instance, userId: 1, role: "ADMIN" });
+  const service = new CrmCatalogsService(execute, async <T>(instance: string, command: unknown) => {
+    const { kind, operatorId, changes, expected } = command as {
+      kind: string; operatorId: number; changes: { HORARIO: number | null }; expected: { HORARIO: number | null };
+    };
+    if (kind !== "shift") throw new Error("Unexpected command in catalog fixture");
+    await execute(instance, "UPDATE operadores SET HORARIO=? WHERE CODIGO=? AND HORARIO <=> ?", [
+      changes.HORARIO, operatorId, expected.HORARIO,
+    ]);
+    return (await execute<T[]>(instance, "SELECT CODIGO,HORARIO FROM operadores WHERE CODIGO=?", [operatorId]))[0]!;
+  });
+  const sales = new SalesTypesService(execute), session = (instance: string) => ({ instance, userId: 1, role: "ADMIN" });
   beforeAll(async () => {
     const mysql = require(process.env["CRM_USERS_MYSQL_MODULE"] || "mysql2/promise");
     vi.spyOn(console, "info").mockImplementation(() => {});
@@ -48,30 +58,40 @@ mysqlSuite("real MySQL legacy catalogs, two tenants and two connection charsets"
       await service.delete(auth, "user-groups", "11", { expected: { DESCRICAO: "açúcar" } });
     });
     it(`preserves explicit null/zero and historical TIME for ${database}`, async () => {
-      const created = await service.create(auth, "shifts", { CODIGO: 12, DESCRICAO: "Noite", HORARIO_1: "SIM", ENTRADA_1: "23:00:00", SAIDA_1: "06:00:00" });
-      const { CODIGO: _, ...expected } = created;
-      await connections.get(database).query("UPDATE horarios SET ENTRADA_2='838:59:59',SAIDA_2='-24:00:00',HORARIO_2=NULL WHERE CODIGO=12");
-      const legacy = await service.detail(auth, "shifts", "12"); const { CODIGO: __, ...original } = legacy;
-      expect(original["ENTRADA_2"]).toBe("838:59:59"); const edited = await service.patch(auth, "shifts", "12", { changes: { DESCRICAO: "Madrugada" }, expected: original }); expect(edited["SAIDA_2"]).toBe("-24:00:00");
+      const created = await service.create(auth, "shifts", { DESCRICAO: "Noite", HORARIO_1: "SIM", ENTRADA_1: "23:00:00", SAIDA_1: "06:00:00" });
+      const { CODIGO: code, ...expected } = created;
+      expect(code).toBe(1);
+      await connections.get(database).query("UPDATE horarios SET ENTRADA_2='838:59:59',SAIDA_2='-24:00:00',HORARIO_2=NULL WHERE CODIGO=?", [code]);
+      const legacy = await service.detail(auth, "shifts", String(code)); const { CODIGO: __, ...original } = legacy;
+      expect(original["ENTRADA_2"]).toBe("838:59:59"); const edited = await service.patch(auth, "shifts", String(code), { changes: { DESCRICAO: "Madrugada" }, expected: original }); expect(edited["SAIDA_2"]).toBe("-24:00:00");
       expect(expected["ENTRADA_2"]).toBe("00:00:00");
-      await service.setShift(auth, "1", { HORARIO: 12, expected: { HORARIO: 0 } });
+      await service.setShift(auth, "1", { HORARIO: code, expected: { HORARIO: 0 } });
       const { CODIGO: ___, ...beforeDelete } = edited;
-      await expect(service.delete(auth, "shifts", "12", { expected: beforeDelete })).rejects.toMatchObject({ code: "CRM_CATALOG_REFERENCED" });
-      await service.setShift(auth, "1", { HORARIO: null, expected: { HORARIO: 12 } }); await service.delete(auth, "shifts", "12", { expected: beforeDelete });
+      await expect(service.delete(auth, "shifts", String(code), { expected: beforeDelete })).rejects.toMatchObject({ code: "CRM_CATALOG_REFERENCED" });
+      await service.setShift(auth, "1", { HORARIO: null, expected: { HORARIO: code } }); await service.delete(auth, "shifts", String(code), { expected: beforeDelete });
     });
     it(`protects membership and pause history with real SQL for ${database}`, async () => {
-      await service.create(auth, "user-groups", { CODIGO: 20, DESCRICAO: "Grupo" });
-      const results = await Promise.allSettled([service.addMember(auth, "20", { CODIGO: 21, OPERADOR: 1 }), service.addMember(auth, "20", { CODIGO: 22, OPERADOR: 1 })]);
-      expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1); expect((await service.members(auth, "20"))).toHaveLength(1);
-      await expect(service.delete(auth, "user-groups", "20", { expected: { DESCRICAO: "Grupo" } })).rejects.toMatchObject({ code: "CRM_CATALOG_REFERENCED" });
-      await service.removeMember(auth, "20", "21", { expected: { OPERADOR: 1 } }); await service.delete(auth, "user-groups", "20", { expected: { DESCRICAO: "Grupo" } });
-      const row = await service.create(auth, "pause-reasons", { CODIGO: 31, DESCRICAO: "Café", TEMPO_MAX_SEG: 0, PRODUTIVIDADE: null }); const { CODIGO: _, ...expected } = row;
-      await connections.get(database).query("INSERT INTO pausas_realizadas(CODIGO,COD_PAUSA) VALUES (1,31)");
-      await expect(service.delete(auth, "pause-reasons", "31", { expected })).rejects.toMatchObject({ code: "CRM_CATALOG_REFERENCED" });
-      const result = await service.patch(auth, "pause-reasons", "31", { changes: { TEMPO_MAX_SEG: null }, expected }); expect(result["TEMPO_MAX_SEG"]).toBeNull();
+      const group = await service.create(auth, "user-groups", { DESCRICAO: "Grupo" });
+      expect(group.CODIGO).toBe(1);
+      const results = await Promise.allSettled([service.addMember(auth, "1", { OPERADOR: 1 }), service.addMember(auth, "1", { OPERADOR: 1 })]);
+      expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1); expect((await service.members(auth, "1"))).toHaveLength(1);
+      await expect(service.delete(auth, "user-groups", "1", { expected: { DESCRICAO: "Grupo" } })).rejects.toMatchObject({ code: "CRM_CATALOG_REFERENCED" });
+      await service.removeMember(auth, "1", "1", { expected: { OPERADOR: 1 } }); await service.delete(auth, "user-groups", "1", { expected: { DESCRICAO: "Grupo" } });
+      const row = await service.create(auth, "pause-reasons", { DESCRICAO: "Café", TEMPO_MAX_SEG: 0, PRODUTIVIDADE: null }); const { CODIGO: pauseCode, ...expected } = row;
+      expect(pauseCode).toBe(1);
+      await connections.get(database).query("INSERT INTO pausas_realizadas(CODIGO,COD_PAUSA) VALUES (1,?)", [pauseCode]);
+      await expect(service.delete(auth, "pause-reasons", String(pauseCode), { expected })).rejects.toMatchObject({ code: "CRM_CATALOG_REFERENCED" });
+      const result = await service.patch(auth, "pause-reasons", String(pauseCode), { changes: { TEMPO_MAX_SEG: null }, expected }); expect(result["TEMPO_MAX_SEG"]).toBeNull();
     });
     it(`retains string IDs and neutral exact decimals for legacy sales in ${database}`, async () => {
       await sales.create(auth, { ID: "001", NOME: "Cartão", PAGAMENTO: "1.25" });
+      await sales.create(auth, { ID: "9999", NOME: "Legado", PAGAMENTO: "0" });
+      const values = await Promise.all([
+        sales.create(auth, { NOME: "Automático 1", PAGAMENTO: "3" }),
+        sales.create(auth, { NOME: "Automático 2", PAGAMENTO: "2.5" }),
+      ]);
+      expect(values.map((value) => value.ID)).toEqual(["1", "2"]);
+      expect(await sales.detail(auth, "2")).toEqual({ ID: "2", NOME: "Automático 2", PAGAMENTO: "2.50" });
       expect(await sales.detail(auth, "001")).toEqual({ ID: "001", NOME: "Cartão", PAGAMENTO: "1.25" });
       await sales.patch(auth, "001", { changes: { NOME: "CARTÃO", PAGAMENTO: "0" }, expected: { ID: "001", NOME: "Cartão", PAGAMENTO: "1.25" } });
       await sales.delete(auth, "001", { expected: { ID: "001", NOME: "CARTÃO", PAGAMENTO: "0.00" } });
