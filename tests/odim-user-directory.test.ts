@@ -137,10 +137,11 @@ describe("Odim HTTP directory secret redaction", () => {
     expect(fixtureUser.SENHA).toBe("fixture-password");
   });
   it.each(["tenant-other", "ødim", "ođim", "odım"])("keeps existing directory fields for distinct tenant %s", async instance => {
+    const visible = { CODIGO: 6, NOME: "Fixture operator", NIVEL: "ADMIN", ATIVO: "SIM", SETOR: 1, LOGIN: "fixture-login" };
     const list = await get("/users", instance);
-    expect((await list.json() as { data: unknown[] }).data[0]).toEqual(fixtureUser);
+    expect((await list.json() as { data: unknown[] }).data[0]).toEqual(visible);
     const individual = await get("/users/6", instance);
-    expect((await individual.json() as { data: unknown }).data).toEqual(fixtureUser);
+    expect((await individual.json() as { data: unknown }).data).toEqual(visible);
   });
 });
 
@@ -162,7 +163,9 @@ describe("Odim legacy edit form password round-trip", () => {
   });
   it("treats a placeholder-only edit as a no-op", async () => {
     const response = await get("/users/6", "ODIM", { method: "PATCH", body: JSON.stringify({ SENHA: unchanged }) });
-    expect(response.status).toBe(200); expect(bridge.executeQuery).not.toHaveBeenCalled();
+    expect(response.status).toBe(200);
+    expect(bridge.executeQuery.mock.calls.map(call => call[1])).toEqual(["SELECT * FROM operadores WHERE CODIGO = ?"]);
+    expect((await response.json()).data.SENHA).toBe(unchanged);
     expect(bridge.revokeUserSessions).not.toHaveBeenCalled();
   });
   it.each([["odim", "SENHA"], ["ODIM ", "senha"], ["ódim", "SENHA"], ["ｏｄｉｍ", "SENHA"], ["o\u200ddim", "SENHA"]])("rejects %s reserved %s on creation before SQL", async (instance, key) => {

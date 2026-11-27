@@ -17,7 +17,7 @@ import { requestsDeactivation } from "../services/user-deactivation.guard";
 
 function publicUser<T>(value: T): T {
 	if (!value || typeof value !== "object") return value;
-	return Object.fromEntries(Object.entries(value).filter(([key]) => !/SENHA|PASSWORD|TOKEN|SECRET|SIP_KEY|API_KEY/i.test(key))) as T;
+	return Object.fromEntries(Object.entries(value).filter(([key]) => !/SENHA|PASSWORD|TOKEN|SECRET|SIP_?KEY|API_?KEY/i.test(key))) as T;
 }
 
 class UsersController {
@@ -107,7 +107,7 @@ class UsersController {
 			throw new NotFoundError("User not found");
 		}
 
-		return res.status(200).json({ message: "succesful ", data: publicUser(data) });
+		return res.status(200).json({ message: "succesful ", data: directoryUser(instance, publicUser(data)) });
 	}
 
 	private async create(req: Request, res: Response): Promise<Response> {
