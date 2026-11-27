@@ -9,6 +9,7 @@ import { executeQuery } from "./crm-catalogs/tenant-query.client";
 import { assertNoPendingCrmAgenda, noPendingCrmAgenda, requestsDeactivation } from "./user-deactivation.guard";
 import { writeExtension } from "./extension-assignment.client";
 import webpush from "web-push";
+import { isSupportedPushSubscription } from "../utils/web-push-subscription";
 import { RequestFilters } from "@in.pulse-crm/sdk";
 import { GlobalSipConfig, SipConfig } from "../types/sip-config.type";
 import {
@@ -18,7 +19,6 @@ import {
 } from "../types/notification-preferences.type";
 import {
   PushNotificationPayload,
-  PushSubscriptionPayload,
 } from "../types/push-notification.type";
 
 const NOTIFICATION_EVENT_KEYS: NotificationEventKey[] = [
@@ -319,22 +319,28 @@ class UsersService {
     return createHash("sha256").update(endpoint).digest("hex");
   }
 
+  private getPushVapidDetails() {
+    const publicKey = process.env["WEB_PUSH_VAPID_PUBLIC_KEY"];
+    const privateKey = process.env["WEB_PUSH_VAPID_PRIVATE_KEY"];
+    const subject = process.env["WEB_PUSH_VAPID_SUBJECT"];
+    if (!publicKey || !privateKey || !subject || !process.env["PUSH_NOTIFICATIONS_SECRET"]) return null;
+    return { publicKey, privateKey, subject };
+  }
+
   public getPushVapidPublicKey(): string | null {
-    return process.env["WEB_PUSH_VAPID_PUBLIC_KEY"] || null;
+    return this.getPushVapidDetails()?.publicKey ?? null;
   }
 
   public async upsertPushSubscription(
     instance: string,
     userId: number,
-    subscription: PushSubscriptionPayload,
+    subscription: unknown,
   ): Promise<void> {
+    if (!this.getPushVapidDetails()) throw new BadRequestError("web push is not configured");
+    if (!isSupportedPushSubscription(subscription)) throw new BadRequestError("invalid push subscription");
+
+    const { endpoint, expirationTime, keys: { auth, p256dh } } = subscription;
     await this.ensurePushSubscriptionsTable(instance);
-
-    const endpoint = subscription.endpoint.trim();
-    if (!endpoint || !subscription.keys?.auth || !subscription.keys?.p256dh) {
-      throw new Error("invalid push subscription");
-    }
-
     const query = `
       INSERT INTO user_push_subscriptions (user_id, endpoint_hash, subscription_json)
       VALUES (?, ?, ?)
@@ -347,7 +353,7 @@ class UsersService {
     await UsersClient.executeQuery(instance, query, [
       userId,
       this.getPushSubscriptionHash(endpoint),
-      JSON.stringify({ ...subscription, endpoint }),
+      JSON.stringify({ endpoint, expirationTime: expirationTime ?? null, keys: { auth, p256dh } }),
     ]);
   }
 
@@ -369,13 +375,8 @@ class UsersService {
     userId: number,
     payload: PushNotificationPayload,
   ): Promise<number> {
-    const publicKey = this.getPushVapidPublicKey();
-    const privateKey = process.env["WEB_PUSH_VAPID_PRIVATE_KEY"];
-    const subject = process.env["WEB_PUSH_VAPID_SUBJECT"];
-
-    if (!publicKey || !privateKey || !subject) {
-      throw new Error("web push is not configured");
-    }
+    const vapidDetails = this.getPushVapidDetails();
+    if (!vapidDetails) return 0;
 
     const preferences = await this.getNotificationPreferences(instance, userId);
     const eventPreferences = preferences.events[payload.event];
@@ -384,7 +385,6 @@ class UsersService {
     }
 
     await this.ensurePushSubscriptionsTable(instance);
-    webpush.setVapidDetails(subject, publicKey, privateKey);
 
     const query = knex({ client: "mysql2" })
       .from("user_push_subscriptions")
@@ -401,8 +401,13 @@ class UsersService {
     await Promise.all(
       rows.map(async (row) => {
         try {
-          const subscription = JSON.parse(row.subscription_json) as PushSubscriptionPayload;
-          await webpush.sendNotification(subscription, JSON.stringify(payload));
+          const subscription: unknown = JSON.parse(row.subscription_json);
+          if (!isSupportedPushSubscription(subscription)) return;
+          await webpush.sendNotification(subscription, JSON.stringify(payload), {
+            vapidDetails,
+            TTL: 300,
+            timeout: 5000,
+          });
           sent++;
         } catch (error) {
           const statusCode = (error as { statusCode?: number }).statusCode;
@@ -410,9 +415,13 @@ class UsersService {
             const deleteQuery = knex({ client: "mysql2" })
               .from("user_push_subscriptions")
               .where("id", row.id)
+              .where("user_id", userId)
+              .whereRaw("BINARY subscription_json = ?", [row.subscription_json])
               .delete()
               .toSQL();
             await UsersClient.executeQuery(instance, deleteQuery.sql, deleteQuery.bindings as unknown[]);
+          } else {
+            console.warn("Falha no provedor Web Push", { instance, userId, statusCode });
           }
         }
       }),

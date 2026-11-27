@@ -3,14 +3,11 @@ import { Request, Response, Router } from "express";
 import usersService from "../services/users.service";
 import isAuthenticated from "../middlewares/is-authenticated.middleware";
 import isAdmin from "../middlewares/is-admin.middleware";
-import { NotFoundError, UnauthorizedError } from "@rgranatodutra/http-errors";
+import { BadRequestError, NotFoundError, UnauthorizedError } from "@rgranatodutra/http-errors";
 import { RequestFilters, User } from "@in.pulse-crm/sdk";
 import { GlobalSipConfig, SipConfig } from "../types/sip-config.type";
 import { UserNotificationPreferences } from "../types/notification-preferences.type";
-import {
-	PushNotificationPayload,
-	PushSubscriptionPayload,
-} from "../types/push-notification.type";
+import type { PushNotificationPayload } from "../types/push-notification.type";
 import authService from "../services/auth.service";
 import registration from "../services/user-registration.service";
 import { CatalogError } from "../services/crm-catalogs/contract";
@@ -72,6 +69,13 @@ class UsersController {
 
 		if (!isAdminRole && sessionUserId !== userId) {
 			throw new UnauthorizedError("you can only manage your own notification preferences");
+		}
+	}
+
+	private assertOwnPushSubscription(req: Request, userId: number): void {
+		const session = req.session as typeof req.session & { impersonatorId?: number };
+		if (session.impersonatorId || !Number.isSafeInteger(userId) || userId <= 0 || Number(session.userId) !== userId) {
+			throw new UnauthorizedError("you can only manage your own push subscription");
 		}
 	}
 
@@ -202,19 +206,15 @@ class UsersController {
 
 	private async upsertPushSubscription(req: Request, res: Response): Promise<Response> {
 		const userId = Number(req.params["userId"]);
-		this.assertCanManageUser(req, userId);
-		await usersService.upsertPushSubscription(
-			req.session.instance,
-			userId,
-			req.body as PushSubscriptionPayload,
-		);
+		this.assertOwnPushSubscription(req, userId);
+		await usersService.upsertPushSubscription(req.session.instance, userId, req.body);
 		return res.status(204).send();
 	}
 
 	private async removePushSubscription(req: Request, res: Response): Promise<Response> {
 		const userId = Number(req.params["userId"]);
-		this.assertCanManageUser(req, userId);
-		const endpoint = String(req.body?.endpoint || "").trim();
+		this.assertOwnPushSubscription(req, userId);
+		const endpoint = typeof req.body?.endpoint === "string" ? req.body.endpoint : "";
 		if (endpoint) {
 			await usersService.removePushSubscription(req.session.instance, userId, endpoint);
 		}
@@ -224,14 +224,16 @@ class UsersController {
 	private async sendInternalPushNotification(req: Request, res: Response): Promise<Response> {
 		this.assertInternalPushRequest(req);
 		const userId = Number(req.body?.userId);
-		if (!Number.isInteger(userId)) {
-			throw new Error("invalid push notification user id");
+		const payload = req.body?.payload as PushNotificationPayload | undefined;
+		if (!Number.isSafeInteger(userId) || userId <= 0 || typeof req.body?.instance !== "string" ||
+			!req.body.instance || !payload || !["new_message", "new_conversation", "mention"].includes(payload.event)) {
+			throw new BadRequestError("invalid push notification");
 		}
 
 		const sent = await usersService.sendPushNotification(
 			String(req.body?.instance || ""),
 			userId,
-			req.body?.payload as PushNotificationPayload,
+			payload,
 		);
 		return res.status(200).json({ data: { sent } });
 	}
