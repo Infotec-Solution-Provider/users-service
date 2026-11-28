@@ -12,6 +12,7 @@ import {
 	PushSubscriptionPayload,
 } from "../types/push-notification.type";
 import authService from "../services/auth.service";
+import { directoryPasswordProvided, directoryUser, directoryUserUpdate, rejectReservedDirectoryPassword } from "../utils/user-directory-user";
 
 class UsersController {
 	public readonly router: Router;
@@ -26,8 +27,10 @@ class UsersController {
 		this.router.delete("/users/:userId", isAuthenticated, isAdmin, this.deactivate);
 		this.router.get("/sip-configs", isAuthenticated, isAdmin, this.getSipConfigs);
 		this.router.get("/sip-global-config", isAuthenticated, isAdmin, this.getGlobalSipConfig);
+		this.router.get("/telephony/sip-global-config", isAuthenticated, isAdmin, this.getGlobalSipConfig);
 		this.router.get("/users/:userId/sip-config", isAuthenticated, isAdmin, this.getUserSipConfig);
 		this.router.put("/sip-global-config", isAuthenticated, isAdmin, this.upsertGlobalSipConfig);
+		this.router.put("/telephony/sip-global-config", isAuthenticated, isAdmin, this.upsertGlobalSipConfig);
 		this.router.put("/users/:userId/sip-config", isAuthenticated, isAdmin, this.upsertUserSipConfig);
 		this.router.get(
 			"/users/:userId/notification-preferences",
@@ -76,7 +79,7 @@ class UsersController {
 
 		const { data, page } = await usersService.getUsers(req.session.instance, filters);
 
-		return res.status(200).json({ message: "succesfully listed users", data, page });
+		return res.status(200).json({ message: "succesfully listed users", data: data.map((user) => directoryUser(req.session.instance, user)), page });
 	}
 
 	private async getUserById(req: Request, res: Response): Promise<Response> {
@@ -89,12 +92,13 @@ class UsersController {
 			throw new NotFoundError("User not found");
 		}
 
-		return res.status(200).json({ message: "succesful ", data });
+		return res.status(200).json({ message: "succesful ", data: directoryUser(instance, data) });
 	}
 
 	private async create(req: Request, res: Response): Promise<Response> {
 		const instance = req.session.instance;
 
+		rejectReservedDirectoryPassword(instance, req.body);
 		const createdUser = await usersService.create(instance, req.body);
 
 		return res.status(201).json({ message: "succesful created user", data: createdUser });
@@ -104,12 +108,13 @@ class UsersController {
 		const instance = req.session.instance;
 		const userId = +req.params["userId"]!;
 
-		const updatedUser = await usersService.update(instance, userId, req.body);
-		if (req.body?.SENHA !== undefined || req.body?.ATIVO === "NAO") {
+		const update = directoryUserUpdate(instance, req.body);
+		const updatedUser = await usersService.update(instance, userId, update);
+		if (directoryPasswordProvided(instance, update) || update?.ATIVO === "NAO") {
 			await authService.revokeUserSessions(instance, userId);
 		}
 
-		return res.status(200).json({ message: "succesful updated user", data: updatedUser });
+		return res.status(200).json({ message: "succesful updated user", data: directoryUser(instance, updatedUser) });
 	}
 
 	private async deactivate(req: Request, res: Response): Promise<Response> {

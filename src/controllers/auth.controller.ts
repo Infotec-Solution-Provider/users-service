@@ -2,6 +2,7 @@ import { BadRequestError, UnauthenticatedError } from "@rgranatodutra/http-error
 import { Request, Response, Router } from "express";
 import AuthService from "../services/auth.service";
 import loginRateLimit from "../middlewares/login-rate-limit.middleware";
+import isAuthenticated from "../middlewares/is-authenticated.middleware";
 
 class AuthController {
 	public readonly router: Router;
@@ -13,6 +14,49 @@ class AuthController {
 		this.router.post("/auth/refresh", this.refresh.bind(this));
 		this.router.post("/auth/logout", this.logout.bind(this));
 		this.router.get("/auth/session", this.recoverSessionData.bind(this));
+		this.router.post("/auth/impersonation", isAuthenticated, this.startImpersonation.bind(this));
+		this.router.post("/auth/impersonation/redeem", this.redeemImpersonation.bind(this));
+		this.router.post("/auth/impersonation/refresh", this.refreshImpersonation.bind(this));
+		this.router.post("/auth/impersonation/end", this.endImpersonation.bind(this));
+	}
+
+	private async startImpersonation(req: Request, res: Response): Promise<Response> {
+		res.set("Cache-Control", "no-store");
+		const authorization = req.headers.authorization || "";
+		const session = await AuthService.recoverSessionData(authorization.replaceAll("Bearer ", "").trim());
+		try {
+			const credential = await AuthService.startImpersonation(session, req.body?.userId);
+			return res.status(200).json({ data: { credential } });
+		} catch (error) {
+			console.warn(JSON.stringify({ event: "impersonation_start_failed", instance: session.instance,
+				actorId: session.userId, userId: Number.isSafeInteger(req.body?.userId) ? req.body.userId : null }));
+			throw error;
+		}
+	}
+
+	private impersonationInput(req: Request): { instance: string; credential: string } {
+		const { instance, credential } = req.body || {};
+		if (typeof instance !== "string" || !instance || typeof credential !== "string" || !credential)
+			throw new BadRequestError("invalid impersonation payload");
+		return { instance, credential };
+	}
+
+	private async redeemImpersonation(req: Request, res: Response): Promise<Response> {
+		res.set("Cache-Control", "no-store");
+		const { instance, credential } = this.impersonationInput(req);
+		return res.json({ data: await AuthService.useImpersonation(instance, credential, true) });
+	}
+
+	private async refreshImpersonation(req: Request, res: Response): Promise<Response> {
+		res.set("Cache-Control", "no-store");
+		const { instance, credential } = this.impersonationInput(req);
+		return res.json({ data: await AuthService.useImpersonation(instance, credential, false) });
+	}
+
+	private async endImpersonation(req: Request, res: Response): Promise<Response> {
+		const { instance, credential } = this.impersonationInput(req);
+		await AuthService.endImpersonation(instance, credential);
+		return res.status(204).send();
 	}
 
 	private async login(req: Request, res: Response): Promise<Response> {

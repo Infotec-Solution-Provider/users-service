@@ -16,6 +16,7 @@ interface SessionData extends JwtPayload {
 	name: string;
 	sid?: string;
 	typ?: "access";
+	impersonatorId?: number;
 }
 
 interface RefreshSessionRow {
@@ -67,6 +68,84 @@ class AuthService {
 	private readonly accessTokenTtl = process.env["ACCESS_TOKEN_TTL"] || (this.refreshEnabled ? "15m" : "7d");
 	private readonly refreshIdleDays = parsePositiveInteger(process.env["REFRESH_TOKEN_IDLE_DAYS"], 30);
 	private readonly ensuredRefreshTables = new Set<string>();
+	private readonly ensuredImpersonationTables = new Set<string>();
+
+	private async ensureImpersonationTable(instance: string): Promise<void> {
+		if (this.ensuredImpersonationTables.has(instance)) return;
+		await instancesService.executeQuery(instance, `CREATE TABLE IF NOT EXISTS auth_impersonation_sessions (
+			session_id CHAR(36) NOT NULL PRIMARY KEY, actor_id INT NOT NULL, user_id INT NOT NULL,
+			secret_hash CHAR(64) NOT NULL, redeemed TINYINT NOT NULL DEFAULT 0,
+			expires_at DATETIME NOT NULL, revoked_at DATETIME NULL, created_at DATETIME NOT NULL,
+			KEY idx_impersonation_expiry (expires_at)
+		) ENGINE=InnoDB`, []);
+		this.ensuredImpersonationTables.add(instance);
+	}
+
+	public async startImpersonation(session: SessionData, userId: number): Promise<string> {
+		if (session.impersonatorId || session.userId === userId || !Number.isSafeInteger(userId) || userId <= 0)
+			throw new UnauthenticatedError("invalid impersonation request");
+		const actor = await this.findImpersonationUser(session.instance, session.userId);
+		if (actor.NIVEL !== "ADMIN") throw new UnauthenticatedError("only admins can impersonate");
+		await this.findImpersonationUser(session.instance, userId);
+		await this.ensureImpersonationTable(session.instance);
+		const id = randomUUID();
+		const secret = randomBytes(32).toString("base64url");
+		await instancesService.executeQuery(session.instance,
+			`INSERT INTO auth_impersonation_sessions (session_id, actor_id, user_id, secret_hash, expires_at, created_at)
+			 VALUES (?, ?, ?, ?, DATE_ADD(NOW(), INTERVAL 1 HOUR), NOW())`,
+			[id, actor.CODIGO, userId, this.impersonationHash(id, secret)]);
+		console.info(JSON.stringify({ event: "impersonation_started", instance: session.instance, actorId: actor.CODIGO, userId, sessionId: id }));
+		return `${id}.${secret}`;
+	}
+
+	public async useImpersonation(instance: string, credential: string, redeem: boolean): Promise<AuthenticationResult & { credential: string }> {
+		const parsed = this.parseRefreshToken(credential);
+		const hash = this.impersonationHash(parsed.sessionId, parsed.secret);
+		const rows = await instancesService.executeQuery<Array<{actor_id: number; user_id: number}>>(instance,
+			`SELECT actor_id, user_id FROM auth_impersonation_sessions WHERE session_id = ? AND secret_hash = ?
+			 AND redeemed = ? AND revoked_at IS NULL AND expires_at > NOW()
+			 AND (redeemed = 1 OR created_at > DATE_SUB(NOW(), INTERVAL 60 SECOND))`, [parsed.sessionId, hash, redeem ? 0 : 1]);
+		const row = rows[0];
+		if (!row) throw new UnauthenticatedError("invalid impersonation session");
+		const actor = await this.findImpersonationUser(instance, row.actor_id);
+		if (actor.NIVEL !== "ADMIN") throw new UnauthenticatedError("administrator no longer authorized");
+		const user = await this.findImpersonationUser(instance, row.user_id);
+		let nextCredential = credential;
+		if (redeem) {
+			const nextSecret = randomBytes(32).toString("base64url");
+			const updated = await instancesService.executeQuery<MutationResult>(instance,
+				`UPDATE auth_impersonation_sessions SET redeemed = 1, secret_hash = ?
+				 WHERE session_id = ? AND secret_hash = ? AND redeemed = 0 AND revoked_at IS NULL AND expires_at > NOW()
+				 AND created_at > DATE_SUB(NOW(), INTERVAL 60 SECOND)`,
+				[this.impersonationHash(parsed.sessionId, nextSecret), parsed.sessionId, hash]);
+			if (updated.affectedRows !== 1) throw new UnauthenticatedError("impersonation already redeemed");
+			nextCredential = `${parsed.sessionId}.${nextSecret}`;
+		}
+		const token = jwt.sign({ instance, userId: user.CODIGO, sectorId: user.SETOR, role: user.NIVEL,
+			name: user.NOME, sid: parsed.sessionId, typ: "access", impersonatorId: actor.CODIGO },
+			this.secretKey, { expiresIn: "90s" });
+		const safeUser = { ...user } as User & Record<string, unknown>;
+		for (const key of ["SENHA", "ASTERISK_SENHA", "SENHAEMAILOPERADOR"]) delete safeUser[key];
+		return { token, user: safeUser, credential: nextCredential };
+	}
+
+	public async endImpersonation(instance: string, credential: string): Promise<void> {
+		const parsed = this.parseRefreshToken(credential);
+		const result = await instancesService.executeQuery<MutationResult>(instance,
+			`UPDATE auth_impersonation_sessions SET revoked_at = NOW() WHERE session_id = ? AND secret_hash = ? AND revoked_at IS NULL`,
+			[parsed.sessionId, this.impersonationHash(parsed.sessionId, parsed.secret)]);
+		if (result.affectedRows === 1) console.info(JSON.stringify({ event: "impersonation_ended", instance, sessionId: parsed.sessionId }));
+	}
+
+	private impersonationHash(id: string, secret: string): string {
+		return createHmac("sha256", this.secretKey).update(`impersonation:${id}.${secret}`).digest("hex");
+	}
+
+	private async findImpersonationUser(instance: string, userId: number): Promise<User> {
+		const users = await instancesService.executeQuery<User[]>(instance, "SELECT * FROM operadores WHERE CODIGO = ?", [userId]);
+		if (!users[0] || users[0].ATIVO !== "SIM") throw new UnauthenticatedError("user doesn't exist or isn't active");
+		return users[0];
+	}
 
 	public isRefreshEnabled(): boolean {
 		return this.refreshEnabled;
