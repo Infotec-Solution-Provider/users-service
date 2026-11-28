@@ -1,0 +1,14 @@
+{
+  "service": "users-service",
+  "schema": 1,
+  "status": "verified",
+  "primary": "server",
+  "components": [
+    {
+      "name": "server",
+      "source": "14127a783964c297bca8c49d6d0671134cba2e83",
+      "receipt": ".release/server.json",
+      "receiptSha256": "255640e5b56a1d62c258446f906d010b7133694836bca1ac9bcd19bfaf40ed12"
+    }
+  ]
+}

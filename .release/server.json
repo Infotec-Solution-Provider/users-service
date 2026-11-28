@@ -1,0 +1,53 @@
+{
+  "component": "server",
+  "source": "14127a783964c297bca8c49d6d0671134cba2e83",
+  "artifactSha256": "f2cf9ddb9f2d9c8bf1ae20f27aada749573b49dd505d145b3fb38eae04701dca",
+  "modules": {
+    "admin/admin-protocol.js": "35f572ae8ee6f2fc5b58cb1ea5c27d3d7b977d15f1548da1dbf145bee0fa5822",
+    "admin/authorization.js": "52669a6ece576dffe788a64be997dbdc739097a6dc805193b0a7b00f25dfb771",
+    "admin/parser-error.js": "2f1dc1ad336f0cfdf98a629db6fd1d19511a57b6e4192606438d182728ad8edc",
+    "admin/router.js": "e1aac2c32455cc6edc0d38c29547eb6f317dd0b48d5492303eb8004238993058",
+    "admin/webrtc-gateway-validation.js": "a2d83c62540d261e31e2235d4467e9ab9be977e5ca5aad60c1bd9a4f4ee21f83",
+    "controllers/auth.controller.js": "02a513e42e09fb6f85d06c0a17238ba140852c21c54ab9c5cd436e0312649f06",
+    "controllers/online-sessions.controller.js": "f83bc45b778e100de930bec2a6c7f66568e8e0bc516cab1ec1d1bf49ae0f4ab6",
+    "controllers/user-registration.controller.js": "2461e7a62f964e0afd88374aaa508d215e80a13854dd6839f5b215ed8d86dca4",
+    "controllers/users.controller.js": "5744c72b25ee9789995382fef4eb33e18107bf98db59fc7e478aca76b7c804d8",
+    "controllers/webrtc.controller.js": "10c6687012c35ad6a31f94e502b429ab7f206dc66f9790c4f592f2ee161710b8",
+    "main.js": "538f157d4b94a93f6a010b8b3c0c8243553430bbcad6eafc6f4f5dd0736899b9",
+    "middlewares/crm-tenant-scope.middleware.js": "b2889a8daae16fbb59c49d29bd15d3604dff730a7248311ace5d71fb90cd20e0",
+    "middlewares/is-admin.middleware.js": "44c20e45214b0ed6b40ae8e62a687082e13040ddfd88baf217dbaedea8c1e337",
+    "middlewares/is-authenticated.middleware.js": "48344c0228da982de48ecd41a8fb18049cb85f04f69e279e05696e7dcd2d14d1",
+    "middlewares/login-rate-limit.middleware.js": "784d6039f3b2821dcc3c553e708ab8a5748859398a3d25b6b81e08105fd669b8",
+    "operator-features/rollout.js": "755332cffe99a4a2e5e54f5a6475acf3c183856298c25e8025d5cff0a6eead01",
+    "services/auth.service.js": "97e61804c569bd50b76c191a2246818e7989734b3d5aef57053bbdce384d2082",
+    "services/crm-catalogs/contract.js": "e2c52a0038c56a42590698c722b6ef6994f7c740abd6aaa653a2cdde657373a7",
+    "services/crm-catalogs/tenant-query.client.js": "3fb7df49b14a0a38bc19544fefc602704e4adfc63f9bf9a7b7e5572af8042a23",
+    "services/dialing-parameters.service.js": "5d37845c7492ad39ef5401180f6af125ab879f6776646655c7490a2b5d4316eb",
+    "services/instances.service.js": "6cd93d3dc5a91d6fcd277ffce8fed7aa047dbc6714fb4ce84e39f0b201c120bf",
+    "services/online-sessions.service.js": "70e08b42c411a611a8f0808329ac720d99cd6fbe94c99523fb22a93227322943",
+    "services/telephony-gateway.js": "5f54c1a038a70464d504c9e967e4be2229cecd68097aeba77b27fb6c05ee838e",
+    "services/user-deactivation.guard.js": "2102e9e555c62aeab5d00389581dc3215658ac3e214fc4edd18581a3de21de1e",
+    "services/user-directory-capabilities.js": "01e1dd770dbed9df18e26ecbc4ddbd76a961fe920bc04b3f6d82592bbd343c1f",
+    "services/user-registration-access.js": "925e4547fadead8bbc6ade0ba34c32187b234cf4d1dc7c1fa649a639ad405450",
+    "services/user-registration.service.js": "8772743ac8ba02450b5f94852d982ef450cb5b0b05d4e0636313d9df7a21e71e",
+    "services/users.service.js": "3ffcf887ed262adb93dec28214d98d0589a03e644f87cd86a27a0b94cd8c697b",
+    "services/webrtc-config.js": "f2105da38bb35843817f35f5ffeca1b645418abf55df7eccf8b613b04910e4eb",
+    "services/webrtc-settings.service.js": "7dc5b42e8bc4e59ed2b360991911ca2f6fad73fd21d65db24daf6b7866df65f4",
+    "utils/query-builder.js": "ba5689825eee454b772965e2842ce2558c66842126e311cad4bed2dcc6165743",
+    "utils/user-directory-user.js": "7e525373a6257b79aa9c0bd532dada99613fb0ae6288d0f359323e747fd716ea"
+  },
+  "checks": [
+    {
+      "command": "node node_modules/typescript/bin/tsc",
+      "passed": true
+    },
+    {
+      "command": "compare SHA-256 for all 32 statically referenced production modules",
+      "passed": true
+    },
+    {
+      "command": "node node_modules/vitest/vitest.mjs run tests (57 passed, 10 skipped)",
+      "passed": true
+    }
+  ]
+}
