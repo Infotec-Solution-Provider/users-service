@@ -65,6 +65,13 @@ class UsersController {
 		}
 	}
 
+	private assertPushOwner(req: Request, userId: number): void {
+		if (req.session.instance === "nunes" && Number(req.session.userId) !== userId) {
+			throw new UnauthorizedError("you can only manage your own push device");
+		}
+		this.assertCanManageUser(req, userId);
+	}
+
 	private assertInternalPushRequest(req: Request): void {
 		const expectedSecret = process.env["PUSH_NOTIFICATIONS_SECRET"];
 		const providedSecret = req.headers["x-inpulse-push-secret"];
@@ -189,14 +196,14 @@ class UsersController {
 		return res.status(200).json({ message: "succesfully updated notification preferences", data });
 	}
 
-	private async getPushVapidPublicKey(_req: Request, res: Response): Promise<Response> {
-		const publicKey = usersService.getPushVapidPublicKey();
+	private async getPushVapidPublicKey(req: Request, res: Response): Promise<Response> {
+		const publicKey = usersService.getPushVapidPublicKey(req.session.instance);
 		return res.status(200).json({ data: { publicKey } });
 	}
 
 	private async upsertPushSubscription(req: Request, res: Response): Promise<Response> {
 		const userId = Number(req.params["userId"]);
-		this.assertCanManageUser(req, userId);
+		this.assertPushOwner(req, userId);
 		await usersService.upsertPushSubscription(
 			req.session.instance,
 			userId,
@@ -207,7 +214,7 @@ class UsersController {
 
 	private async removePushSubscription(req: Request, res: Response): Promise<Response> {
 		const userId = Number(req.params["userId"]);
-		this.assertCanManageUser(req, userId);
+		this.assertPushOwner(req, userId);
 		const endpoint = String(req.body?.endpoint || "").trim();
 		if (endpoint) {
 			await usersService.removePushSubscription(req.session.instance, userId, endpoint);
