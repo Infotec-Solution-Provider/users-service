@@ -1,3 +1,4 @@
+import { pushSenderSecret } from "../utils/push-sender-secret";
 import { BadRequestError } from "@rgranatodutra/http-errors";
 import { isSupportedPushSubscription } from "../utils/web-push-subscription";
 import { User } from "@in.pulse-crm/sdk";
@@ -325,7 +326,7 @@ class UsersService {
     const publicKey = process.env[prefix + "PUBLIC_KEY"];
     const privateKey = process.env[prefix + "PRIVATE_KEY"];
     const subject = process.env[prefix + "SUBJECT"];
-    return publicKey && privateKey && subject && process.env["PUSH_NOTIFICATIONS_SECRET"]
+    return publicKey && privateKey && subject && pushSenderSecret("nunes")
       ? { publicKey, privateKey, subject } : null;
   }
 

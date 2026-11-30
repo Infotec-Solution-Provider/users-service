@@ -1,3 +1,4 @@
+import { pushSenderSecret } from "../utils/push-sender-secret";
 import { Request, Response, Router } from "express";
 
 import usersService from "../services/users.service";
@@ -73,7 +74,7 @@ class UsersController {
 	}
 
 	private assertInternalPushRequest(req: Request): void {
-		const expectedSecret = process.env["PUSH_NOTIFICATIONS_SECRET"];
+		const expectedSecret = pushSenderSecret(req.body?.instance);
 		const providedSecret = req.headers["x-inpulse-push-secret"];
 
 		if (!expectedSecret || providedSecret !== expectedSecret) {

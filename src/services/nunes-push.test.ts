@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { pushSenderSecret } from "../utils/push-sender-secret";
 import usersService from "./users.service";
 import { isSupportedPushSubscription } from "../utils/web-push-subscription";
 
@@ -34,6 +35,15 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("Web Push device registration and delivery", () => {
+  it("accepts the pilot sender only for Nunes", () => {
+    vi.stubEnv("PUSH_NOTIFICATIONS_SECRET", "");
+    vi.stubEnv("NUNES_PUSH_NOTIFICATIONS_SECRET", "pilot-only");
+    expect(pushSenderSecret("nunes")).toBe("pilot-only");
+    expect(pushSenderSecret("karsten")).toBeFalsy();
+    expect(pushSenderSecret(undefined)).toBeFalsy();
+    expect(usersService.getPushVapidPublicKey("nunes")).toBe("public");
+  });
+
   it("isolates dedicated keys and fails closed on partial configuration", () => {
     vi.stubEnv("NUNES_WEB_PUSH_VAPID_PUBLIC_KEY", "pilot");
     expect(usersService.getPushVapidPublicKey("nunes")).toBeNull();
