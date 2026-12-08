@@ -7,6 +7,7 @@ import { Logger, logRoutes } from "@in.pulse-crm/utils";
 import usersController from "./controllers/users.controller";
 import authController from "./controllers/auth.controller";
 import onlineSessionsController from "./controllers/online-sessions.controller";
+import { createUserMonitorRouter } from "./controllers/user-monitor.controller";
 import webrtcRouter from "./controllers/webrtc.controller";
 import telephonyDirectoryRouter from "./controllers/telephony-directory.controller";
 import crmParameterSettingsRouter from "./controllers/crm-parameter-settings.controller";
@@ -38,6 +39,8 @@ app.use(cors({
 app.use("/api", usersController.router);
 app.use("/api", authController.router);
 app.use("/api", onlineSessionsController.router);
+const userMonitorRouter = createUserMonitorRouter();
+app.use("/api", userMonitorRouter);
 app.use("/api", webrtcRouter);
 app.use("/api", telephonyDirectoryRouter);
 app.use("/api", crmParameterSettingsRouter);
@@ -66,6 +69,7 @@ logRoutes("/api", [
   usersController.router,
   authController.router,
   onlineSessionsController.router,
+  userMonitorRouter,
 ]);
 
 const LISTEN_PORT = Number(process.env["LISTEN_PORT"]) || 8001;

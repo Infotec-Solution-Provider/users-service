@@ -9,7 +9,7 @@ import { requireInfotecHomologEpoch } from "./infotec-homolog-auth-cutover";
 const LEGACY_ACCESS_TOKEN_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 const PREVIOUS_TOKEN_GRACE_SECONDS = 10;
 
-interface SessionData extends JwtPayload {
+export interface SessionData extends JwtPayload {
 	instance: string;
 	userId: number;
 	sectorId: number;
@@ -18,6 +18,7 @@ interface SessionData extends JwtPayload {
 	sid?: string;
 	typ?: "access";
 	impersonatorId?: number;
+	auth_time?: number;
 }
 
 interface RefreshSessionRow {
@@ -28,6 +29,7 @@ interface RefreshSessionRow {
 	previous_valid_until: Date | string | null;
 	expires_at: Date | string;
 	revoked_at: Date | string | null;
+	auth_time: number | string | null;
 }
 
 interface MutationResult {
@@ -176,13 +178,14 @@ class AuthService {
 		}
 
 		const sessionId = randomUUID();
+		const authenticatedAt = Math.floor(Date.now() / 1000);
 		let refreshToken: string | undefined;
 		if (this.refreshEnabled) {
-			refreshToken = await this.createRefreshSession(clientName, user, sessionId, userAgent);
+			refreshToken = await this.createRefreshSession(clientName, user, sessionId, authenticatedAt, userAgent);
 		}
 
 		return {
-			token: this.generateAccessToken(clientName, user, sessionId),
+			token: this.generateAccessToken(clientName, user, sessionId, authenticatedAt),
 			user,
 			...(refreshToken ? { refreshToken } : {}),
 		};
@@ -245,7 +248,7 @@ class AuthService {
 		if (update.affectedRows !== 1) throw new UnauthenticatedError("refresh token was already rotated");
 
 		return {
-			token: this.generateAccessToken(instance, user, session.session_id),
+			token: this.generateAccessToken(instance, user, session.session_id, Number(session.auth_time)),
 			user,
 			refreshToken: `${session.session_id}.${nextSecret}`,
 		};
@@ -297,7 +300,22 @@ class AuthService {
 		return this.verifyAccessToken(token, true);
 	}
 
-	private generateAccessToken(instance: string, user: User, sessionId: string): string {
+	public async assertMonitorSessionActive(session: SessionData): Promise<void> {
+		if (!this.refreshEnabled) return;
+		if (!session.sid) throw new UnauthenticatedError("invalid access session");
+		const active = await instancesService.executeQuery<Array<{ active: number }>>(
+			session.instance,
+			`SELECT 1 AS active FROM auth_refresh_sessions
+			  WHERE session_id = ? AND user_id = ? AND revoked_at IS NULL AND expires_at > CURRENT_TIMESTAMP()
+			  LIMIT 1`,
+			[session.sid, session.userId],
+		);
+		if (active.length === 0) {
+			throw new UnauthenticatedError("invalid access session");
+		}
+	}
+
+	private generateAccessToken(instance: string, user: User, sessionId: string, authenticatedAt: number): string {
 		return jwt.sign(
 			{
 				instance,
@@ -307,6 +325,7 @@ class AuthService {
 				name: user.NOME,
 				sid: sessionId,
 				typ: "access",
+				...(Number.isSafeInteger(authenticatedAt) && authenticatedAt > 0 ? { auth_time: authenticatedAt } : {}),
 			},
 			this.secretKey,
 			{ expiresIn: this.accessTokenTtl as NonNullable<SignOptions["expiresIn"]> },
@@ -350,6 +369,7 @@ class AuthService {
 		instance: string,
 		user: User,
 		sessionId: string,
+		authenticatedAt: number,
 		userAgent?: string,
 	): Promise<string> {
 		await this.ensureRefreshSessionsTable(instance);
@@ -358,13 +378,14 @@ class AuthService {
 			instance,
 			`INSERT INTO auth_refresh_sessions
 			 (session_id, user_id, current_token_hash, expires_at, user_agent_hash, created_at, last_used_at)
-			 VALUES (?, ?, ?, ?, ?, NOW(), NOW())`,
+			 VALUES (?, ?, ?, ?, ?, FROM_UNIXTIME(?), NOW())`,
 			[
 				sessionId,
 				user.CODIGO,
 				this.hashRefreshToken(sessionId, secret),
 				formatMysqlDate(this.newRefreshExpiry()),
 				this.hashUserAgent(userAgent),
+				authenticatedAt,
 			],
 		);
 		return `${sessionId}.${secret}`;
@@ -406,7 +427,7 @@ class AuthService {
 			.executeQuery<RefreshSessionRow[]>(
 				instance,
 				`SELECT session_id, user_id, current_token_hash, previous_token_hash,
-				        previous_valid_until, expires_at, revoked_at
+				        previous_valid_until, expires_at, revoked_at, UNIX_TIMESTAMP(created_at) AS auth_time
 				 FROM auth_refresh_sessions WHERE session_id = ? LIMIT 1`,
 				[sessionId],
 			)

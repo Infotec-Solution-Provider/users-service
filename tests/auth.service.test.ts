@@ -16,6 +16,7 @@ interface StoredSession {
   previous_valid_until: string | null;
   expires_at: string;
   revoked_at: string | null;
+  auth_time: number;
 }
 
 const baseUser = {
@@ -55,6 +56,7 @@ beforeEach(() => {
           previous_valid_until: null,
           expires_at: String(parameters[3]),
           revoked_at: null,
+          auth_time: Number(parameters[5]),
         };
         return { affectedRows: 1 };
       }
@@ -94,7 +96,7 @@ describe("refresh authentication", () => {
 		expect(createTable).toContain("last_used_at DATETIME NOT NULL");
 		expect(createTable).not.toContain("TIMESTAMP");
 		expect(insertSession).toContain("created_at, last_used_at");
-		expect(insertSession).toContain("NOW(), NOW()");
+		expect(insertSession).toContain("FROM_UNIXTIME(?), NOW()");
 	});
 
   it("issues a short access token and rotates the refresh token with sliding expiry", async () => {
@@ -107,12 +109,14 @@ describe("refresh authentication", () => {
       userId: 42,
       sid: login.refreshToken!.split(".")[0],
       typ: "access",
+      auth_time: Date.parse("2026-01-01T00:00:00Z") / 1000,
     });
 
     const firstExpiry = new Date(session!.expires_at).getTime();
     vi.setSystemTime(new Date("2026-01-30T00:00:00Z"));
     const refreshed = await authService.refresh("tenant-a", login.refreshToken!, "browser-a");
     expect(refreshed.refreshToken).not.toBe(login.refreshToken);
+    expect(jwt.decode(refreshed.token)).toMatchObject({ auth_time: Date.parse("2026-01-01T00:00:00Z") / 1000 });
     expect(session!.previous_token_hash).not.toBeNull();
     expect(new Date(session!.expires_at).getTime()).toBeGreaterThan(firstExpiry + 28 * 24 * 60 * 60 * 1000);
   });
