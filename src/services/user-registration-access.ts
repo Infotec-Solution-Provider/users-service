@@ -3,6 +3,7 @@ import { admin, CatalogError } from "./crm-catalogs/contract";
 import { executeQuery } from "./crm-catalogs/tenant-query.client";
 
 export const registrationFeature = "feature_crm_users_enabled";
+export const parameterSettingsFeature = "feature_parameter_settings_enabled";
 const policyUnavailable = () => new CatalogError(
   503,
   "FEATURE_POLICY_UNAVAILABLE",
@@ -10,6 +11,22 @@ const policyUnavailable = () => new CatalogError(
 );
 
 export async function assertRegistrationAccess(session: unknown, authorization: string): Promise<void> {
+  await assertCrmAdminAccess(session, authorization, registrationFeature);
+}
+
+export async function assertOdimCrmAccess(
+  session: unknown,
+  authorization: string,
+  feature = registrationFeature,
+): Promise<void> {
+  admin(session);
+  if (session.instance !== "odim") {
+    throw new CatalogError(404, "CRM_CATALOG_NOT_FOUND", "Recurso indisponível para esta empresa.");
+  }
+  await assertCrmAdminAccess(session, authorization, feature);
+}
+
+async function assertCrmAdminAccess(session: unknown, authorization: string, feature: string): Promise<void> {
   admin(session);
   if ("impersonatorId" in session) {
     throw new CatalogError(403, "CRM_CATALOG_FORBIDDEN", "Acesso restrito a administradores.");
@@ -41,7 +58,7 @@ export async function assertRegistrationAccess(session: unknown, authorization: 
     throw policyUnavailable();
   }
 
-  if (parameters[registrationFeature] !== "true") {
+  if (parameters[feature] !== "true") {
     throw new CatalogError(403, "FEATURE_DISABLED", "Funcionalidade não habilitada.");
   }
 

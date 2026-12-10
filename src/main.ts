@@ -11,7 +11,10 @@ import webrtcRouter from "./controllers/webrtc.controller";
 import adminAuthorizationRouter from "./admin/authorization";
 import { createAdminRouter } from "./admin/router";
 import { adminParserError } from "./admin/parser-error";
-import { userRegistrationRouter, userRegistrationParserError } from "./controllers/user-registration.controller";
+import { createUserRegistrationRouter, userRegistrationRouter, userRegistrationParserError } from "./controllers/user-registration.controller";
+import crmCatalogsRouter from "./controllers/crm-catalogs.controller";
+import crmParameterSettingsRouter from "./controllers/crm-parameter-settings.controller";
+import { assertOdimCrmAccess } from "./services/user-registration-access";
 dotenv.config();
 
 const app = express();
@@ -40,6 +43,11 @@ app.use("/api", adminAuthorizationRouter);
 app.use("/api", createAdminRouter());
 app.use(adminParserError);
 app.use("/api/crm/user-registration", userRegistrationRouter, userRegistrationParserError);
+app.use("/api/users/crm/user-registration",
+  createUserRegistrationRouter(undefined, undefined, undefined, assertOdimCrmAccess),
+  userRegistrationParserError,
+);
+app.use(["/api/users", "/api"], crmCatalogsRouter, crmParameterSettingsRouter);
 
 app.use((err: Error, req: Request, _res: Response, next: NextFunction) => {
   Logger.error(req.url, err);
