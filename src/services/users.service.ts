@@ -1,3 +1,6 @@
+import { pushSenderSecret } from "../utils/push-sender-secret";
+import { BadRequestError } from "@rgranatodutra/http-errors";
+import { isSupportedPushSubscription } from "../utils/web-push-subscription";
 import { User } from "@in.pulse-crm/sdk";
 import UsersClient from "./instances.service";
 import directoryCapabilities from "./user-directory-capabilities";
@@ -315,7 +318,20 @@ class UsersService {
     return createHash("sha256").update(endpoint).digest("hex");
   }
 
-  public getPushVapidPublicKey(): string | null {
+  private nunesPushKeys() {
+    // An independent key pair lets this tenant opt in while the shared keys stay as configured.
+    const dedicated = ["NUNES_WEB_PUSH_VAPID_PUBLIC_KEY", "NUNES_WEB_PUSH_VAPID_PRIVATE_KEY",
+      "NUNES_WEB_PUSH_VAPID_SUBJECT"].some(name => Boolean(process.env[name]));
+    const prefix = dedicated ? "NUNES_WEB_PUSH_VAPID_" : "WEB_PUSH_VAPID_";
+    const publicKey = process.env[prefix + "PUBLIC_KEY"];
+    const privateKey = process.env[prefix + "PRIVATE_KEY"];
+    const subject = process.env[prefix + "SUBJECT"];
+    return publicKey && privateKey && subject && pushSenderSecret("nunes")
+      ? { publicKey, privateKey, subject } : null;
+  }
+
+  public getPushVapidPublicKey(instance?: string): string | null {
+    if (instance === "nunes") return this.nunesPushKeys()?.publicKey ?? null;
     return process.env["WEB_PUSH_VAPID_PUBLIC_KEY"] || null;
   }
 
@@ -324,6 +340,10 @@ class UsersService {
     userId: number,
     subscription: PushSubscriptionPayload,
   ): Promise<void> {
+    if (instance === "nunes") {
+      if (!this.nunesPushKeys()) throw new BadRequestError("web push is not configured");
+      if (!isSupportedPushSubscription(subscription)) throw new BadRequestError("invalid push subscription");
+    }
     await this.ensurePushSubscriptionsTable(instance);
 
     const endpoint = subscription.endpoint.trim();
@@ -369,7 +389,9 @@ class UsersService {
     const privateKey = process.env["WEB_PUSH_VAPID_PRIVATE_KEY"];
     const subject = process.env["WEB_PUSH_VAPID_SUBJECT"];
 
-    if (!publicKey || !privateKey || !subject) {
+    const nunesKeys = instance === "nunes" ? this.nunesPushKeys() : null;
+    if (instance === "nunes" && !nunesKeys) return 0;
+    if (instance !== "nunes" && (!publicKey || !privateKey || !subject)) {
       throw new Error("web push is not configured");
     }
 
@@ -380,7 +402,9 @@ class UsersService {
     }
 
     await this.ensurePushSubscriptionsTable(instance);
-    webpush.setVapidDetails(subject, publicKey, privateKey);
+    if (!nunesKeys && subject && publicKey && privateKey) {
+      webpush.setVapidDetails(subject, publicKey, privateKey);
+    }
 
     const query = knex({ client: "mysql2" })
       .from("user_push_subscriptions")
@@ -398,7 +422,20 @@ class UsersService {
       rows.map(async (row) => {
         try {
           const subscription = JSON.parse(row.subscription_json) as PushSubscriptionPayload;
-          await webpush.sendNotification(subscription, JSON.stringify(payload));
+          if (nunesKeys) {
+            if (!isSupportedPushSubscription(subscription)) return;
+            const assigned = payload.event === "new_conversation";
+            if (!assigned && payload.event !== "new_message") return;
+            await webpush.sendNotification(subscription, JSON.stringify({
+              event: payload.event,
+              title: assigned ? "Nova conversa" : "Nova mensagem",
+              body: assigned ? "Uma conversa foi atribuída a você." : "Há uma nova mensagem no atendimento.",
+              tag: /^chat-[1-9]\d*$/.test(payload.tag || "") ? payload.tag : undefined,
+              url: "/nova/nunes",
+            }), { TTL: 300, timeout: 5000, vapidDetails: nunesKeys });
+          } else {
+            await webpush.sendNotification(subscription, JSON.stringify(payload));
+          }
           sent++;
         } catch (error) {
           const statusCode = (error as { statusCode?: number }).statusCode;
@@ -406,6 +443,7 @@ class UsersService {
             const deleteQuery = knex({ client: "mysql2" })
               .from("user_push_subscriptions")
               .where("id", row.id)
+              .modify(q => { if (nunesKeys) q.where("user_id", userId).where("subscription_json", row.subscription_json); })
               .delete()
               .toSQL();
             await UsersClient.executeQuery(instance, deleteQuery.sql, deleteQuery.bindings as unknown[]);

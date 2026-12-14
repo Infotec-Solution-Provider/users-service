@@ -1,0 +1,274 @@
+{
+  "date": "2026-12-14",
+  "scope": "Módulos alcançáveis em produção. Candidato local, sem deploy.",
+  "typescript": "5.9.3",
+  "files": {
+    "admin/admin-protocol.js": {
+      "sha256": "35f572ae8ee6f2fc5b58cb1ea5c27d3d7b977d15f1548da1dbf145bee0fa5822",
+      "crlf": []
+    },
+    "admin/authorization.js": {
+      "sha256": "52669a6ece576dffe788a64be997dbdc739097a6dc805193b0a7b00f25dfb771",
+      "crlf": []
+    },
+    "admin/parser-error.js": {
+      "sha256": "2f1dc1ad336f0cfdf98a629db6fd1d19511a57b6e4192606438d182728ad8edc",
+      "crlf": []
+    },
+    "admin/router.js": {
+      "sha256": "e1aac2c32455cc6edc0d38c29547eb6f317dd0b48d5492303eb8004238993058",
+      "crlf": []
+    },
+    "admin/webrtc-gateway-validation.js": {
+      "sha256": "a2d83c62540d261e31e2235d4467e9ab9be977e5ca5aad60c1bd9a4f4ee21f83",
+      "crlf": []
+    },
+    "controllers/auth.controller.js": {
+      "sha256": "02a513e42e09fb6f85d06c0a17238ba140852c21c54ab9c5cd436e0312649f06",
+      "crlf": []
+    },
+    "controllers/crm-catalogs.controller.js": {
+      "sha256": "100fc51ea1c4929f77bbe7adafbdfb867f5045f24359fbe7763b6601f8403846",
+      "crlf": []
+    },
+    "controllers/crm-parameter-settings.controller.js": {
+      "sha256": "11e0981900547dfe1759f922897f9b1dd110f67e351be827e822bb279540916e",
+      "crlf": []
+    },
+    "controllers/online-sessions.controller.js": {
+      "sha256": "f83bc45b778e100de930bec2a6c7f66568e8e0bc516cab1ec1d1bf49ae0f4ab6",
+      "crlf": []
+    },
+    "controllers/user-registration.controller.js": {
+      "sha256": "2461e7a62f964e0afd88374aaa508d215e80a13854dd6839f5b215ed8d86dca4",
+      "crlf": []
+    },
+    "controllers/users.controller.js": {
+      "sha256": "da0ac8b9e8791473e7815db529e0686fb9c48ea858d29ca1fc27a5e38ac3bb49",
+      "crlf": []
+    },
+    "controllers/webrtc.controller.js": {
+      "sha256": "10c6687012c35ad6a31f94e502b429ab7f206dc66f9790c4f592f2ee161710b8",
+      "crlf": []
+    },
+    "main.js": {
+      "sha256": "6bce7478b9a7f92f3bf979f2cd858e751ffb6c8d196d7e4ce6ad65f38c8d2b11",
+      "crlf": []
+    },
+    "middlewares/crm-tenant-scope.middleware.js": {
+      "sha256": "b2889a8daae16fbb59c49d29bd15d3604dff730a7248311ace5d71fb90cd20e0",
+      "crlf": []
+    },
+    "middlewares/is-admin.middleware.js": {
+      "sha256": "44c20e45214b0ed6b40ae8e62a687082e13040ddfd88baf217dbaedea8c1e337",
+      "crlf": []
+    },
+    "middlewares/is-authenticated.middleware.js": {
+      "sha256": "48344c0228da982de48ecd41a8fb18049cb85f04f69e279e05696e7dcd2d14d1",
+      "crlf": []
+    },
+    "middlewares/login-rate-limit.middleware.js": {
+      "sha256": "784d6039f3b2821dcc3c553e708ab8a5748859398a3d25b6b81e08105fd669b8",
+      "crlf": []
+    },
+    "middlewares/odim-crm-admin.middleware.js": {
+      "sha256": "ef890dabb313a2a77ad348f35a17cbf4c5470d52678f298e9f65a8a0d1ce330f",
+      "crlf": []
+    },
+    "operator-features/rollout.js": {
+      "sha256": "755332cffe99a4a2e5e54f5a6475acf3c183856298c25e8025d5cff0a6eead01",
+      "crlf": []
+    },
+    "parameters/crm-parameter-settings.catalog.js": {
+      "sha256": "8d171276d2e27059df624e124967aa56f901bac471923261746339f28449c430",
+      "crlf": []
+    },
+    "services/auth.service.js": {
+      "sha256": "ed09a938fbf2ad20c5966f530574a6d893532c7bff5fef215a62ec7c26e9522a",
+      "crlf": [
+        43,
+        44,
+        45,
+        46,
+        47,
+        61,
+        69,
+        70,
+        82,
+        83,
+        169,
+        170,
+        171,
+        172,
+        173,
+        174,
+        175,
+        268,
+        269,
+        282,
+        283,
+        284,
+        285,
+        286,
+        287,
+        288,
+        289,
+        290,
+        291,
+        292,
+        293,
+        294,
+        295,
+        298,
+        299,
+        304,
+        305
+      ]
+    },
+    "services/crm-catalogs/catalogs.service.js": {
+      "sha256": "3c028c326e3e9031c689b8288b1585d9e19de933a7173de1df5589c7270056ce",
+      "crlf": [
+        240,
+        241,
+        242
+      ]
+    },
+    "services/crm-catalogs/contract.js": {
+      "sha256": "29e683001561d6cf1ae383ea1fc698215504bc1343ec0785528ac66ca4b365d9",
+      "crlf": []
+    },
+    "services/crm-catalogs/sales-types.service.js": {
+      "sha256": "f4615af3dbeeeda037fdcae7126a47e59aa34a0be80affbc8c7d45f981c313ee",
+      "crlf": [
+        107,
+        108,
+        109,
+        110,
+        111,
+        112,
+        113,
+        114,
+        115,
+        116
+      ]
+    },
+    "services/crm-catalogs/tenant-query.client.js": {
+      "sha256": "3fb7df49b14a0a38bc19544fefc602704e4adfc63f9bf9a7b7e5572af8042a23",
+      "crlf": []
+    },
+    "services/crm-parameter-settings.service.js": {
+      "sha256": "4b0eb027b79ad231c849205cdb7e27d17a2289bedf997d8bbbed30e3f6f1dae0",
+      "crlf": []
+    },
+    "services/dialing-parameters.service.js": {
+      "sha256": "9984693d0c9e521e8b5f3caee11104f4ebc6da65da1ffb52a6d6b1e0085e4b74",
+      "crlf": [
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49
+      ]
+    },
+    "services/instances.service.js": {
+      "sha256": "6cd93d3dc5a91d6fcd277ffce8fed7aa047dbc6714fb4ce84e39f0b201c120bf",
+      "crlf": []
+    },
+    "services/online-sessions.service.js": {
+      "sha256": "70e08b42c411a611a8f0808329ac720d99cd6fbe94c99523fb22a93227322943",
+      "crlf": []
+    },
+    "services/telephony-gateway.js": {
+      "sha256": "5f54c1a038a70464d504c9e967e4be2229cecd68097aeba77b27fb6c05ee838e",
+      "crlf": []
+    },
+    "services/user-deactivation.guard.js": {
+      "sha256": "2102e9e555c62aeab5d00389581dc3215658ac3e214fc4edd18581a3de21de1e",
+      "crlf": []
+    },
+    "services/user-directory-capabilities.js": {
+      "sha256": "01e1dd770dbed9df18e26ecbc4ddbd76a961fe920bc04b3f6d82592bbd343c1f",
+      "crlf": []
+    },
+    "services/user-registration-access.js": {
+      "sha256": "505599cc2adbc7e113bb7f9347cf1b410a78ac4afb99f0a4c7cfb835c9a057f3",
+      "crlf": []
+    },
+    "services/user-registration.service.js": {
+      "sha256": "8772743ac8ba02450b5f94852d982ef450cb5b0b05d4e0636313d9df7a21e71e",
+      "crlf": []
+    },
+    "services/users.service.js": {
+      "sha256": "92e1f710fd1bc2c6b8d52e276e12817349743629565a64cc62389898e1805063",
+      "crlf": [
+        192,
+        193,
+        194,
+        195,
+        196,
+        197,
+        198,
+        199,
+        200,
+        201,
+        206,
+        207,
+        208,
+        209,
+        210,
+        211,
+        212,
+        213,
+        214,
+        215,
+        216,
+        217,
+        251,
+        252,
+        253,
+        254,
+        255,
+        256,
+        257,
+        370,
+        371,
+        372,
+        373
+      ]
+    },
+    "services/webrtc-config.js": {
+      "sha256": "f2105da38bb35843817f35f5ffeca1b645418abf55df7eccf8b613b04910e4eb",
+      "crlf": []
+    },
+    "services/webrtc-settings.service.js": {
+      "sha256": "5c83c0bfe0ca6590ff8cbb76517e64f154405090d04b4ff5e8ab9e2661c9b0de",
+      "crlf": [
+        45,
+        46,
+        47,
+        51,
+        52,
+        53
+      ]
+    },
+    "utils/push-sender-secret.js": {
+      "sha256": "de2af2185d4f40c2442250cb38046a7bf64ffa732debd820fd7be2d328932de0",
+      "crlf": []
+    },
+    "utils/query-builder.js": {
+      "sha256": "ba5689825eee454b772965e2842ce2558c66842126e311cad4bed2dcc6165743",
+      "crlf": []
+    },
+    "utils/user-directory-user.js": {
+      "sha256": "7e525373a6257b79aa9c0bd532dada99613fb0ae6288d0f359323e747fd716ea",
+      "crlf": []
+    },
+    "utils/web-push-subscription.js": {
+      "sha256": "3f450f980405b8c3a65df5957bd7b2aa5a1626352094e07fb0815aec84ffa6bc",
+      "crlf": []
+    }
+  }
+}
