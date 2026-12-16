@@ -15,6 +15,8 @@ import { CatalogError } from "../services/crm-catalogs/contract";
 import type { NextFunction } from "express";
 import { requestsDeactivation } from "../services/user-deactivation.guard";
 
+import { legacyUserDeactivation, needsDeactivationReview } from "../services/user-deactivation.service";
+
 function publicUser<T>(value: T): T {
 	if (!value || typeof value !== "object") return value;
 	return Object.fromEntries(Object.entries(value).filter(([key]) => !/SENHA|PASSWORD|TOKEN|SECRET|SIP_?KEY|API_?KEY/i.test(key))) as T;
@@ -122,7 +124,12 @@ class UsersController {
 		const userId = +req.params["userId"]!;
 
 		const update = directoryUserUpdate(instance, req.body);
-		await usersService.update(instance, userId, update);
+		if (requestsDeactivation(update)) {
+			if (Object.keys(update).length !== 1) throw needsDeactivationReview();
+			await legacyUserDeactivation(req.session, userId);
+		} else {
+			await usersService.update(instance, userId, update);
+		}
 		if (directoryPasswordProvided(instance, update) || requestsDeactivation(update)) {
 			await authService.revokeUserSessions(instance, userId);
 		}
@@ -134,10 +141,10 @@ class UsersController {
 		const instance = req.session.instance;
 		const userId = +req.params["userId"]!;
 
-		const deactivatedUser = await usersService.update(instance, +userId, { ATIVO: "NAO" });
+		await legacyUserDeactivation(req.session, userId);
 		await authService.revokeUserSessions(instance, userId);
 
-		return res.status(200).json({ message: "succesful deactivated user", data: deactivatedUser });
+		return res.status(200).json({ message: "succesful deactivated user" });
 	}
 
 	private async getSipConfigs(req: Request, res: Response): Promise<Response> {

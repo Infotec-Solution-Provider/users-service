@@ -21,6 +21,7 @@ dotenv.config();
 const app = express();
 
 app.use("/api/internal/admin", express.json({ limit: "1mb" }));
+app.use("/api/crm/user-registration/:id/deactivation", express.json({ limit: "256kb" }));
 app.use(express.json());
 const allowedOrigins = new Set(
   (process.env["AUTH_ALLOWED_ORIGINS"] || "http://localhost:3000,https://inpulse.infotecrs.inf.br")
