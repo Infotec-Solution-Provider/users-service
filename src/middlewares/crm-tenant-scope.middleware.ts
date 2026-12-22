@@ -1,5 +1,6 @@
 import type { RequestHandler } from "express";
 import isAuthenticated from "./is-authenticated.middleware";
+import { AccessUnavailableError, OperatorAccessError } from "../services/session-access";
 /** A context hint can only reject a request; the verified session always selects the tenant. */
 export function crmTenantAuthentication(authenticate: RequestHandler = isAuthenticated): RequestHandler {
   return async (req, res, next) => {
@@ -12,6 +13,12 @@ export function crmTenantAuthentication(authenticate: RequestHandler = isAuthent
         }
         next();
       });
-    } catch { res.status(401).json({ code: "CRM_UNAUTHENTICATED", message: "Sessão inválida." }); }
+    } catch (error) {
+      if (error instanceof OperatorAccessError || error instanceof AccessUnavailableError) {
+        error.sendResponse(res);
+        return;
+      }
+      res.status(401).json({ code: "CRM_UNAUTHENTICATED", message: "Sessão inválida." });
+    }
   };
 }

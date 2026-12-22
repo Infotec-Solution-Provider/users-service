@@ -23,7 +23,10 @@ class OnlineSessionsController {
 
 		res.status(200).json({
 			message: "Online sessions retrieved successfully",
-			data: sessions.filter((s) => s.isOnline()),
+			// Distribution checks the array length. Keep bearer credentials in memory only.
+			data: sessions.filter((s) => s.isOnline()).map(({ data, isPaused, onlineTokens }) => ({
+				data, isPaused, onlineTokens: onlineTokens.map(() => "online"),
+			})),
 		});
 	}
 

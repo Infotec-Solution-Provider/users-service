@@ -5,11 +5,12 @@ import { User } from "@in.pulse-crm/sdk";
 import jwt, { JwtPayload, SignOptions } from "jsonwebtoken";
 import instancesService from "./instances.service";
 import { requireInfotecHomologEpoch } from "./infotec-homolog-auth-cutover";
+import { OperatorAccessError, resolveSessionAccess, SessionAccess } from "./session-access";
 
 const LEGACY_ACCESS_TOKEN_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
 const PREVIOUS_TOKEN_GRACE_SECONDS = 10;
 
-export interface SessionData extends JwtPayload {
+export interface SessionData extends JwtPayload, Partial<SessionAccess> {
 	instance: string;
 	userId: number;
 	sectorId: number;
@@ -36,10 +37,18 @@ interface MutationResult {
 	affectedRows?: number;
 }
 
-export interface AuthenticationResult {
+export interface AuthenticationResult extends SessionAccess {
 	token: string;
 	user: User;
 	refreshToken?: string;
+}
+
+function publicUser(user: User): User {
+	const result = { ...user } as User & Record<string, unknown>;
+	for (const key of Object.keys(result)) {
+		if (/senha|passwd|password|secret|token|sip_?key|api_?key|crm_revogado_ate/i.test(key)) delete result[key];
+	}
+	return result;
 }
 
 function requireEnvironmentSecret(name: string): string {
@@ -90,6 +99,8 @@ class AuthService {
 		const actor = await this.findImpersonationUser(session.instance, session.userId);
 		if (actor.NIVEL !== "ADMIN") throw new UnauthenticatedError("only admins can impersonate");
 		await this.findImpersonationUser(session.instance, userId);
+		await resolveSessionAccess(session.instance, session.userId, session.auth_time ?? session.iat);
+		await resolveSessionAccess(session.instance, userId, Math.floor(Date.now() / 1000));
 		await this.ensureImpersonationTable(session.instance);
 		const id = randomUUID();
 		const secret = randomBytes(32).toString("base64url");
@@ -106,8 +117,8 @@ class AuthService {
 		const parsed = this.parseRefreshToken(credential);
 		await this.ensureImpersonationTable(instance);
 		const hash = this.impersonationHash(parsed.sessionId, parsed.secret);
-		const rows = await instancesService.executeQuery<Array<{actor_id: number; user_id: number}>>(instance,
-			`SELECT actor_id, user_id FROM auth_impersonation_sessions WHERE session_id = ? AND secret_hash = ?
+		const rows = await instancesService.executeQuery<Array<{actor_id: number; user_id: number; auth_time: number | string}>>(instance,
+			`SELECT actor_id, user_id, UNIX_TIMESTAMP(created_at) AS auth_time FROM auth_impersonation_sessions WHERE session_id = ? AND secret_hash = ?
 			 AND redeemed = ? AND revoked_at IS NULL AND expires_at > NOW()
 			 AND (redeemed = 1 OR created_at > DATE_SUB(NOW(), INTERVAL 60 SECOND))`, [parsed.sessionId, hash, redeem ? 0 : 1]);
 		const row = rows[0];
@@ -115,6 +126,8 @@ class AuthService {
 		const actor = await this.findImpersonationUser(instance, row.actor_id);
 		if (actor.NIVEL !== "ADMIN") throw new UnauthenticatedError("administrator no longer authorized");
 		const user = await this.findImpersonationUser(instance, row.user_id);
+		const authenticatedAt = Number(row.auth_time);
+		const access = await resolveSessionAccess(instance, user.CODIGO, authenticatedAt, actor.CODIGO);
 		let nextCredential = credential;
 		if (redeem) {
 			const nextSecret = randomBytes(32).toString("base64url");
@@ -126,12 +139,8 @@ class AuthService {
 			if (updated.affectedRows !== 1) throw new UnauthenticatedError("impersonation already redeemed");
 			nextCredential = `${parsed.sessionId}.${nextSecret}`;
 		}
-		const token = jwt.sign({ instance, userId: user.CODIGO, sectorId: user.SETOR, role: user.NIVEL,
-			name: user.NOME, sid: parsed.sessionId, typ: "access", impersonatorId: actor.CODIGO },
-			this.secretKey, { expiresIn: "90s" });
-		const safeUser = { ...user } as User & Record<string, unknown>;
-		for (const key of ["SENHA", "ASTERISK_SENHA", "SENHAEMAILOPERADOR"]) delete safeUser[key];
-		return { token, user: safeUser, credential: nextCredential };
+		const token = this.generateAccessToken(instance, user, parsed.sessionId, authenticatedAt, access, actor.CODIGO);
+		return { token, user: publicUser(user), credential: nextCredential, ...access };
 	}
 
 	public async endImpersonation(instance: string, credential: string): Promise<void> {
@@ -168,6 +177,19 @@ class AuthService {
 
 	public async login(clientName: string, LOGIN: string, SENHA: string, userAgent?: string): Promise<AuthenticationResult> {
 		requireInfotecHomologEpoch(clientName);
+		try {
+			return await this.authenticate(clientName, LOGIN, SENHA, userAgent);
+		} catch (error) {
+			if (!(error instanceof OperatorAccessError) || error.code !== "CRM_ACCESS_REVOKED") throw error;
+			// A password change and a new login can share the same JWT second. Recheck
+			// the actual credentials after it rolls over, never issue a future auth_time.
+			await new Promise(resolve => setTimeout(resolve, 1001 - Date.now() % 1000));
+			return this.authenticate(clientName, LOGIN, SENHA, userAgent);
+		}
+	}
+
+	private async authenticate(clientName: string, LOGIN: string, SENHA: string, userAgent?: string): Promise<AuthenticationResult> {
+		const authenticatedAt = Math.floor(Date.now() / 1000);
 		const FIND_USER_QUERY = `SELECT * FROM operadores WHERE LOGIN = ? AND SENHA = ?`;
 		const user = await instancesService
 			.executeQuery<Array<User>>(clientName, FIND_USER_QUERY, [LOGIN, SENHA])
@@ -176,17 +198,21 @@ class AuthService {
 		if (!user || user.ATIVO === "NAO") {
 			throw new UnauthenticatedError("invalid login or password");
 		}
+		if (!Number.isSafeInteger(user.SETOR)) {
+			throw new UnauthenticatedError("Peça ao administrador para definir seu setor de atendimento em Organização.");
+		}
 
 		const sessionId = randomUUID();
-		const authenticatedAt = Math.floor(Date.now() / 1000);
+		const access = await resolveSessionAccess(clientName, user.CODIGO, authenticatedAt);
 		let refreshToken: string | undefined;
 		if (this.refreshEnabled) {
 			refreshToken = await this.createRefreshSession(clientName, user, sessionId, authenticatedAt, userAgent);
 		}
 
 		return {
-			token: this.generateAccessToken(clientName, user, sessionId, authenticatedAt),
-			user,
+			token: this.generateAccessToken(clientName, user, sessionId, authenticatedAt, access),
+			user: publicUser(user),
+			...access,
 			...(refreshToken ? { refreshToken } : {}),
 		};
 	}
@@ -199,7 +225,7 @@ class AuthService {
 		await this.ensureRefreshSessionsTable(instance);
 
 		const session = await this.findRefreshSession(instance, parsedToken.sessionId);
-		if (!session || session.revoked_at) throw new UnauthenticatedError("invalid refresh session");
+		if (!session) throw new UnauthenticatedError("invalid refresh session");
 
 		if (!isDateAfterNow(session.expires_at)) {
 			await this.revokeSession(instance, session.session_id);
@@ -211,6 +237,12 @@ class AuthService {
 		const isPrevious = !!session.previous_token_hash && this.safeHashEquals(presentedHash, session.previous_token_hash);
 
 		if (!isCurrent && !isPrevious) throw new UnauthenticatedError("invalid refresh token");
+		if (session.revoked_at) {
+			// A valid cookie may have been revoked by an administrative decision.
+			// Only after proving ownership can we report the reason to the browser.
+			await resolveSessionAccess(instance, session.user_id, Number(session.auth_time));
+			throw new UnauthenticatedError("invalid refresh session");
+		}
 		if (isPrevious && !isDateAfterNow(session.previous_valid_until)) {
 			await this.revokeSession(instance, session.session_id);
 			console.warn(`Refresh token replay detected for session ${session.session_id}`);
@@ -218,6 +250,7 @@ class AuthService {
 		}
 
 		const user = await this.findActiveUser(instance, session.user_id);
+		const access = await resolveSessionAccess(instance, user.CODIGO, Number(session.auth_time));
 		const nextSecret = randomBytes(32).toString("base64url");
 		const nextHash = this.hashRefreshToken(session.session_id, nextSecret);
 		const nextExpiry = this.newRefreshExpiry();
@@ -248,8 +281,9 @@ class AuthService {
 		if (update.affectedRows !== 1) throw new UnauthenticatedError("refresh token was already rotated");
 
 		return {
-			token: this.generateAccessToken(instance, user, session.session_id, Number(session.auth_time)),
-			user,
+			token: this.generateAccessToken(instance, user, session.session_id, Number(session.auth_time), access),
+			user: publicUser(user),
+			...access,
 			refreshToken: `${session.session_id}.${nextSecret}`,
 		};
 	}
@@ -288,12 +322,26 @@ class AuthService {
 	}
 
 	public async recoverSessionUser(token: string): Promise<User> {
-		const decodedToken = this.verifyAccessToken(token);
-		return this.findActiveUser(decodedToken.instance, decodedToken.userId);
+		const decodedToken = await this.recoverSessionData(token);
+		return publicUser(await this.findActiveUser(decodedToken.instance, decodedToken.userId));
 	}
 
 	public async recoverSessionData(token: string): Promise<SessionData> {
-		return this.verifyAccessToken(token);
+		let session: SessionData;
+		try {
+			session = this.verifyAccessToken(token);
+		} catch (error) {
+			if (!(error instanceof jwt.TokenExpiredError)) throw error;
+			// Recheck the current policy for a token capped by a former deadline.
+			// An extension can require a fresh JWT without the account being expired.
+			const expired = this.verifyAccessToken(token, true);
+			if (expired.accessExpiresAt && expired.accessExpiresAt <= Date.now())
+				await resolveSessionAccess(expired.instance, expired.userId, expired.auth_time ?? expired.iat, expired.impersonatorId);
+			throw new UnauthenticatedError("access token expired");
+		}
+		const access = await resolveSessionAccess(session.instance, session.userId,
+			session.auth_time ?? session.iat, session.impersonatorId);
+		return { ...session, ...access };
 	}
 
 	public async recoverSessionDataForPresenceCleanup(token: string): Promise<SessionData> {
@@ -315,10 +363,13 @@ class AuthService {
 		}
 	}
 
-	private generateAccessToken(instance: string, user: User, sessionId: string, authenticatedAt: number): string {
-		return jwt.sign(
+	private generateAccessToken(instance: string, user: User, sessionId: string, authenticatedAt: number,
+		access: SessionAccess, impersonatorId?: number): string {
+		const token = jwt.sign(
 			{
 				instance,
+				...access,
+				...(impersonatorId ? { impersonatorId } : {}),
 				userId: user.CODIGO,
 				sectorId: user.SETOR,
 				role: user.NIVEL,
@@ -328,8 +379,12 @@ class AuthService {
 				...(Number.isSafeInteger(authenticatedAt) && authenticatedAt > 0 ? { auth_time: authenticatedAt } : {}),
 			},
 			this.secretKey,
-			{ expiresIn: this.accessTokenTtl as NonNullable<SignOptions["expiresIn"]> },
+			{ expiresIn: (impersonatorId ? "90s" : this.accessTokenTtl) as NonNullable<SignOptions["expiresIn"]> },
 		);
+		if (access.accessExpiresAt === null) return token;
+		const deadline = Math.floor(access.accessExpiresAt / 1000);
+		const claims = jwt.decode(token) as JwtPayload;
+		return claims.exp && claims.exp <= deadline ? token : jwt.sign({ ...claims, exp: deadline }, this.secretKey);
 	}
 
 	private verifyAccessToken(token: string, ignoreExpiration = false): SessionData {

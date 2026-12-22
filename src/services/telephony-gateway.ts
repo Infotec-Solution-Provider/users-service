@@ -24,6 +24,8 @@ export interface GatewayEnvironment {
 }
 
 export interface GatewayClaims {
+  authTime?: number;
+  impersonatorId?: number;
   instance: string;
   userId: number;
   sipUser: string;
@@ -97,8 +99,8 @@ export function readGatewayEnvironment(env: NodeJS.ProcessEnv = process.env): Ga
 }
 
 export function issueGatewayToken(environment: GatewayEnvironment, claims: GatewayClaims): string {
-  const { instance, userId, sipUser, host, port } = claims;
-  return jwt.sign({ instance, userId, sipUser, host, port }, environment.tokenSecret, {
+  const { instance, userId, sipUser, host, port, authTime, impersonatorId } = claims;
+  return jwt.sign({ instance, userId, sipUser, host, port, authTime, impersonatorId }, environment.tokenSecret, {
     algorithm: "HS256", audience: TOKEN_AUDIENCE, expiresIn: environment.tokenTtlSeconds,
   });
 }
@@ -107,10 +109,12 @@ export function verifyGatewayToken(environment: GatewayEnvironment, token: strin
   try {
     const payload = jwt.verify(token, environment.tokenSecret, { algorithms: ["HS256"], audience: TOKEN_AUDIENCE });
     if (typeof payload !== "object") return null;
-    const { instance, userId, sipUser, host, port } = payload as Record<string, unknown>;
+    const { instance, userId, sipUser, host, port, impersonatorId, authTime = payload.iat } = payload as Record<string, unknown>;
     if (typeof instance !== "string" || typeof userId !== "number" || typeof sipUser !== "string"
       || typeof host !== "string" || typeof port !== "number") return null;
-    return { instance, userId, sipUser, host, port };
+    if (typeof authTime !== "number" || !Number.isSafeInteger(authTime)) return null;
+    if (impersonatorId !== undefined && (typeof impersonatorId !== "number" || !Number.isSafeInteger(impersonatorId) || impersonatorId < 1)) return null;
+    return { instance, userId, sipUser, host, port, authTime, ...(impersonatorId ? { impersonatorId } : {}) };
   } catch {
     return null;
   }

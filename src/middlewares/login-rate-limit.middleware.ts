@@ -20,7 +20,9 @@ const windowMs = positiveInteger(process.env["AUTH_LOGIN_RATE_LIMIT_WINDOW_MS"],
 export default function loginRateLimit(req: Request, res: Response, next: NextFunction): void {
   const instance = typeof req.body?.instance === "string" ? req.body.instance.trim().toLowerCase() : "";
   const login = typeof req.body?.LOGIN === "string" ? req.body.LOGIN.trim().toLowerCase() : "";
-  const source = `${req.ip || req.socket.remoteAddress || "unknown"}|${instance}|${login}`;
+  const source = req.session?.userId
+    ? `password|${req.session.instance}|${req.session.userId}`
+    : `${req.ip || req.socket.remoteAddress || "unknown"}|${instance}|${login}`;
   const key = createHash("sha256").update(source).digest("hex");
   const now = Date.now();
 

@@ -3,10 +3,11 @@ import express from "express";
 import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const bridge = vi.hoisted(() => ({ executeQuery: vi.fn(), revokeUserSessions: vi.fn() }));
+const bridge = vi.hoisted(() => ({ executeQuery: vi.fn(), revokeUserSessions: vi.fn(), role: "ADMIN" }));
+vi.mock("../src/services/access-notification.service", () => ({ notifyOperatorAccessChanged: vi.fn() }));
 vi.mock("../src/services/instances.service", () => ({ default: bridge }));
 vi.mock("../src/services/auth.service", () => ({ default: {
-  recoverSessionData: async (token: string) => ({ instance: Buffer.from(token, "base64url").toString("utf8"), userId: 6, sectorId: 1, role: "ADMIN", name: "Fixture operator" }),
+  recoverSessionData: async (token: string) => ({ instance: Buffer.from(token, "base64url").toString("utf8"), userId: 7, sectorId: 1, role: bridge.role, name: "Fixture operator" }),
   revokeUserSessions: bridge.revokeUserSessions,
 } }));
 
@@ -24,6 +25,7 @@ beforeEach(async () => {
   vi.resetModules();
   bridge.executeQuery.mockReset();
   bridge.revokeUserSessions.mockReset();
+  bridge.role = "ADMIN";
   columns = [];
   bridge.executeQuery.mockImplementation(async (_instance: string, sql: string) => {
     if (sql.includes("information_schema.COLUMNS")) return columns;
@@ -122,6 +124,33 @@ describe("Odim directory capability cache", () => {
 });
 
 describe("Odim HTTP directory secret redaction", () => {
+  it("exposes hidden rows only for the explicit administrative list request", async () => {
+    columns = [{ COLUMN_NAME: "DESATIVAR_EXIBICAO_WHATS" }];
+    expect((await get("/users?includeHidden=true")).status).toBe(200);
+    expect(directorySql()).toHaveLength(2);
+    expect(directorySql().every(([, sql]) => !sql.includes("DESATIVAR_EXIBICAO_WHATS"))).toBe(true);
+    bridge.executeQuery.mockClear();
+    bridge.role = "ATIVO";
+    expect((await get("/users?includeHidden=true")).status).toBe(403);
+    expect(bridge.executeQuery).not.toHaveBeenCalled();
+    expect((await get("/users")).status).toBe(200);
+    expect(directorySql().every(([, sql]) => sql.includes("DESATIVAR_EXIBICAO_WHATS"))).toBe(true);
+  });
+
+  it("returns only the status of an operator's SIP secrets", async () => {
+    bridge.executeQuery.mockResolvedValue([{
+      COD_CONFIG_SIP: 1, COD_OPERADOR: 6, RAMAL_SIP: "0123", SENHA_SIP: "fixture-password", CFG_CONFIG_SIP: "fixture-config",
+    }]);
+    for (const path of ["/users/6/sip-config", "/sip-configs"]) {
+      const result = await get(path);
+      expect(result.status).toBe(200);
+      const body = await result.json() as { data: Record<string, unknown> | Record<string, unknown>[] };
+      const sip = Array.isArray(body.data) ? body.data[0] : body.data;
+      expect(sip).toMatchObject({ RAMAL_SIP: "0123", hasPassword: true, hasConfiguration: true });
+      expect(sip).not.toHaveProperty("SENHA_SIP");
+      expect(sip).not.toHaveProperty("CFG_CONFIG_SIP");
+    }
+  });
   it.each(["odim", "ODIM", "Odim", "odim ", " ODIM ", "ódim", "ｏｄｉｍ", "o\u200ddim"])("redacts list and individual directory responses for %s", async instance => {
     const list = await get("/users", instance);
     expect(list.status).toBe(200);
@@ -172,7 +201,12 @@ describe("Odim legacy edit form password round-trip", () => {
     const response = await get("/users", instance, { method: "POST", body: JSON.stringify({ LOGIN: "fixture-new", [key]: unchanged }) });
     expect(response.status).toBe(400); expect(bridge.executeQuery).not.toHaveBeenCalled();
   });
-  it("still writes an explicit new password and revokes sessions", async () => {
+  it.each(["SENHA", "senha"])("requires the profile flow to change the administrator's own %s", async key => {
+    const response = await get("/users/7", "odim", { method: "PATCH", body: JSON.stringify({ [key]: "new" }) });
+    expect(response.status).toBe(403);
+    expect(bridge.executeQuery).not.toHaveBeenCalled();
+  });
+  it("still writes an explicit new password for another operator and revokes sessions", async () => {
     const response = await get("/users/6", "odim", { method: "PATCH", body: JSON.stringify({ SENHA: "fixture-new-password" }) });
     expect(response.status).toBe(200);
     expect(bridge.executeQuery.mock.calls[0]?.[1]).toContain("SENHA = ?");

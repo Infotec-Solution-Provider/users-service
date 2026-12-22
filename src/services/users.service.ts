@@ -5,12 +5,13 @@ import QueryBuilder from "../utils/query-builder";
 import knex from "knex";
 import { createHash } from "crypto";
 import { BadRequestError } from "@rgranatodutra/http-errors";
-import { CatalogError } from "./crm-catalogs/contract";
+import { CatalogError, object } from "./crm-catalogs/contract";
 import { executeQuery } from "./crm-catalogs/tenant-query.client";
 import { assertNoPendingCrmAgenda, noPendingCrmAgenda, requestsDeactivation } from "./user-deactivation.guard";
 import { writeExtension } from "./extension-assignment.client";
 import webpush from "web-push";
 import { isSupportedPushSubscription } from "../utils/web-push-subscription";
+import { getOperatorAccess } from "./operator-access.service";
 import { RequestFilters } from "@in.pulse-crm/sdk";
 import { GlobalSipConfig, SipConfig } from "../types/sip-config.type";
 import {
@@ -398,6 +399,9 @@ class UsersService {
       query.bindings as unknown[],
     );
 
+    if (!rows.length) return 0;
+    const { expiresAt } = await getOperatorAccess(instance, userId);
+    if (expiresAt !== null && expiresAt <= Date.now()) return 0;
     let sent = 0;
     await Promise.all(
       rows.map(async (row) => {
@@ -406,7 +410,7 @@ class UsersService {
           if (!isSupportedPushSubscription(subscription)) return;
           await webpush.sendNotification(subscription, JSON.stringify(payload), {
             vapidDetails,
-            TTL: 300,
+            TTL: expiresAt === null ? 300 : Math.min(300, Math.max(0, Math.floor((expiresAt - Date.now()) / 1000))),
             timeout: 5000,
           });
           sent++;
@@ -497,7 +501,8 @@ class UsersService {
       perPage = "50",
       sortBy = "CODIGO",
       ...filters
-    }: RequestFilters<User>
+    }: RequestFilters<User>,
+    includeHidden = false,
   ) {
     const countQuery = knex<User & { DESATIVAR_EXIBICAO_WHATS?: boolean }>({
       client: "mysql2",
@@ -506,7 +511,7 @@ class UsersService {
       client: "mysql2",
     }).from("operadores");
 
-    if (await directoryCapabilities.requiresVisibilityFilter(instance)) {
+    if (!includeHidden && await directoryCapabilities.requiresVisibilityFilter(instance)) {
       dataQuery.where("DESATIVAR_EXIBICAO_WHATS", false);
       countQuery.where("DESATIVAR_EXIBICAO_WHATS", false);
     }
@@ -653,6 +658,9 @@ class UsersService {
   }
 
   private validateMutationFields(data: unknown, updating: boolean): void {
+    if (data && typeof data === "object" && Object.keys(data).some(key => key.toUpperCase() === "CRM_REVOGADO_ATE")) {
+      throw new BadRequestError("A situação das sessões não pode ser alterada no cadastro.");
+    }
     if (!data || typeof data !== "object" || Array.isArray(data) || Object.keys(data).some(key => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(key) || key.toUpperCase() === "CODIGO" || (updating && key.toUpperCase() === "HORARIO"))) {
       throw new BadRequestError("Campos inválidos. Altere o expediente pela operação específica do usuário.");
     }
@@ -805,16 +813,23 @@ class UsersService {
     operatorId: number,
     payload: Partial<SipConfig>
   ): Promise<SipConfig> {
-    const changes = {
-      RAMAL_SIP: payload.RAMAL_SIP ?? null,
-      IP_SERVIDOR_SIP: payload.IP_SERVIDOR_SIP ?? null,
-      LOGIN_SIP: payload.LOGIN_SIP ?? null,
-      SENHA_SIP: payload.SENHA_SIP ?? null,
-      USRID_SIP: payload.USRID_SIP ?? null,
-      CODECS_SIP: payload.CODECS_SIP ?? null,
-      CFG_CONFIG_SIP: payload.CFG_CONFIG_SIP ?? null,
-    };
-    return writeExtension<SipConfig>(instance, { kind: "sip", operatorId, changes });
+    const fields = ["RAMAL_SIP", "IP_SERVIDOR_SIP", "LOGIN_SIP", "SENHA_SIP", "USRID_SIP", "CODECS_SIP", "CFG_CONFIG_SIP"] as const;
+    const input = object(payload, fields);
+    // Older clients send null for blank secret inputs after reading a redacted response.
+    const changes = Object.fromEntries(Object.entries(input).filter(([key, value]) =>
+      (key !== "SENHA_SIP" && key !== "CFG_CONFIG_SIP") || (value !== null && value !== "")));
+    if (!Object.keys(changes).length || Object.values(changes).some(value => value !== null && typeof value !== "string")) {
+      throw new CatalogError(400, "CRM_SIP_INVALID", "Informe os campos de SIP que deseja alterar.");
+    }
+    await writeExtension<{ COD_CONFIG_SIP: number }>(instance, { kind: "sip", operatorId, changes });
+    try {
+      const config = await this.getSipConfigByOperator(instance, operatorId);
+      if (config) return config;
+    } catch {
+      // A successful write followed by an unavailable read still needs reconciliation.
+    }
+    throw new CatalogError(503, "CRM_SIP_WRITE_UNKNOWN",
+      "A configuração pode ter sido salva. Recarregue antes de tentar novamente.", "UNKNOWN");
   }
 }
 

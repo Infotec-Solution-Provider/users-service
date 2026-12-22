@@ -13,6 +13,7 @@ import telephonyDirectoryRouter from "./controllers/telephony-directory.controll
 import crmParameterSettingsRouter from "./controllers/crm-parameter-settings.controller";
 import crmCatalogsRouter from "./controllers/crm-catalogs.controller";
 import userRegistrationRouter from "./controllers/user-registration.controller";
+import operatorAccessRouter from "./controllers/operator-access.controller";
 import adminAuthorizationRouter from "./admin/authorization";
 import { createAdminRouter } from "./admin/router";
 import { adminParserError } from "./admin/parser-error";
@@ -47,6 +48,7 @@ app.use("/api", telephonyDirectoryRouter);
 app.use("/api", crmParameterSettingsRouter);
 app.use("/api", crmCatalogsRouter);
 app.use("/api", userRegistrationRouter);
+app.use("/api", operatorAccessRouter);
 app.use("/api", adminAuthorizationRouter);
 app.use("/api", createAdminRouter());
 app.use(adminParserError);

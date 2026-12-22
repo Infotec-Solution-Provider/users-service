@@ -47,7 +47,7 @@ describe("telephony gateway", () => {
   it("issues signed tokens bound to tenant, operator, extension and PBX", () => {
     const environment = readGatewayEnvironment(env)!;
     const token = issueGatewayToken(environment, claims);
-    expect(verifyGatewayToken(environment, token)).toEqual(claims);
+    expect(verifyGatewayToken(environment, token)).toEqual({ ...claims, authTime: expect.any(Number) });
     expect(verifyGatewayToken(readGatewayEnvironment({ ...env, TELEPHONY_GATEWAY_TOKEN_SECRET: "o".repeat(40) })!, token)).toBeNull();
     expect(verifyGatewayToken(environment, `${token}x`)).toBeNull();
     const url = new URL(gatewayWebsocketUrl(environment, token));

@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import usersService from "./users.service";
+import { getOperatorAccess } from "./operator-access.service";
+vi.mock("./operator-access.service", () => ({ getOperatorAccess: vi.fn() }));
 import { isSupportedPushSubscription } from "../utils/web-push-subscription";
 
 const { executeQuery, sendNotification } = vi.hoisted(() => ({
@@ -24,6 +26,7 @@ const notification = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(getOperatorAccess).mockResolvedValue({ expiresAt: null, revokedThrough: 0, canChangePassword: false });
   vi.stubEnv("WEB_PUSH_VAPID_PUBLIC_KEY", "public");
   vi.stubEnv("WEB_PUSH_VAPID_PRIVATE_KEY", "private");
   vi.stubEnv("WEB_PUSH_VAPID_SUBJECT", "mailto:qa@example.org");
@@ -34,6 +37,13 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllEnvs(); });
 
 describe("Web Push device registration and delivery", () => {
+  it("does not send push notifications to an expired operator", async () => {
+    executeQuery.mockResolvedValueOnce([]).mockResolvedValueOnce([]).mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 1, subscription_json: JSON.stringify(subscription) }]);
+    vi.mocked(getOperatorAccess).mockResolvedValue({ expiresAt: Date.now(), revokedThrough: 0, canChangePassword: false });
+    await expect(usersService.sendPushNotification("tenant", 7, notification)).resolves.toBe(0);
+    expect(sendNotification).not.toHaveBeenCalled();
+  });
   it("stores the device for the authenticated tenant and user", async () => {
     await usersService.upsertPushSubscription("tenant", 7, subscription);
     expect(executeQuery).toHaveBeenLastCalledWith("tenant", expect.stringContaining("INSERT INTO user_push_subscriptions"),

@@ -3,6 +3,8 @@ import { Response, Router } from "express";
 import isAuthenticated from "../middlewares/is-authenticated.middleware";
 import isAdmin from "../middlewares/is-admin.middleware";
 import usersService from "../services/users.service";
+import { OperatorAccessError, resolveSessionAccess } from "../services/session-access";
+import type { SessionData } from "../services/auth.service";
 import {
   gatewayWebsocketUrl, isGatewayKeyValid, isPbxAllowed, issueGatewayToken, parsePbxAddress, pbxSipDomain,
   readGatewayEnvironment, verifyGatewayToken,
@@ -20,13 +22,17 @@ function noStore(res: Response) {
   res.setHeader("Pragma", "no-cache");
 }
 
-function gatewayConnection(settings: WebrtcSettings, instance: string, userId: number, sipUser: string): WebrtcTenantConfig {
+type GatewaySession = Pick<SessionData, "instance" | "userId" | "iat" | "auth_time" | "impersonatorId">;
+function gatewayConnection(settings: WebrtcSettings, session: GatewaySession, sipUser: string): WebrtcTenantConfig {
   const environment = readGatewayEnvironment();
   const address = parsePbxAddress(settings.pbxAddress);
   if (!environment || !address || !isPbxAllowed(address, environment.allowedNetworks)) {
     throw new InternalServerError("O gateway de telefonia não está disponível para esta instância. Contate o responsável pelo sistema.");
   }
-  const token = issueGatewayToken(environment, { instance, userId, sipUser, ...address });
+  const { instance, userId, impersonatorId } = session;
+  const authTime = session.auth_time ?? session.iat;
+  const token = issueGatewayToken(environment, { instance, userId, sipUser, ...address,
+    ...(authTime ? { authTime } : {}), ...(impersonatorId ? { impersonatorId } : {}) });
   return { websocketUrl: gatewayWebsocketUrl(environment, token), domain: pbxSipDomain(address), iceServers: settings.iceServers, allowAutoAnswer: settings.allowAutoAnswer ?? false };
 }
 
@@ -37,7 +43,7 @@ router.get("/telephony/webrtc-config", isAuthenticated, async (req, res) => {
   const settings = await webrtcSettingsService.getEnabled(instance);
   const sip = await usersService.getSipConfigByOperator(instance, userId);
   const connection = settings.mode === "gateway"
-    ? gatewayConnection(settings, instance, userId, resolveSipIdentity(sip).sipUser)
+    ? gatewayConnection(settings, req.session, resolveSipIdentity(sip).sipUser)
     : { websocketUrl: settings.websocketUrl, domain: settings.domain, iceServers: settings.iceServers, allowAutoAnswer: settings.allowAutoAnswer ?? false };
   res.status(200).json({ data: buildWebrtcConfig({ ...connection, allowAutoAnswer: settings.allowAutoAnswer ?? false }, sip) });
 });
@@ -99,8 +105,10 @@ router.get("/telephony/gateway/authorize", async (req, res) => {
   if (!claims || !isPbxAllowed(claims, environment.allowedNetworks)) return res.status(403).send("denied");
   let settings: WebrtcSettings;
   try {
+    await resolveSessionAccess(claims.instance, claims.userId, claims.authTime, claims.impersonatorId);
     settings = await webrtcSettingsService.get(claims.instance);
-  } catch {
+  } catch (error) {
+    if (error instanceof OperatorAccessError) return res.status(403).send("denied");
     return res.status(503).send("unavailable");
   }
   const current = parsePbxAddress(settings.pbxAddress);

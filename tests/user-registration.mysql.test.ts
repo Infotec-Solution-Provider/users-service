@@ -21,7 +21,8 @@ describe.skipIf(!enabled)('user registration with real MySQL and legacy defaults
       await control.query(`CREATE DATABASE \`${db}\` CHARACTER SET latin1`);
       const connection=await mysql.createConnection({...config,database:db,charset:index?'utf8mb4_unicode_ci':'latin1_swedish_ci'});connections.set(db,connection);
       await connection.query("SET SESSION sql_mode='NO_ENGINE_SUBSTITUTION'");
-      await connection.query(`CREATE TABLE operadores (CODIGO INT PRIMARY KEY DEFAULT 0,NOME VARCHAR(255),LOGIN VARCHAR(255) UNIQUE,SENHA VARCHAR(255),EMAIL VARCHAR(255),NIVEL ENUM('ATIVO','RECEP','AMBOS','ADMIN'${index?'':",'EXTERNO'"}) DEFAULT NULL,ATIVO ENUM('SIM','NAO') DEFAULT 'SIM',SETOR INT DEFAULT 0,CODIGO_ERP VARCHAR(255) UNIQUE DEFAULT '',EXPIRA_EM DATE DEFAULT '0000-00-00',ULTIMO_LOGIN_INI DATETIME DEFAULT '0000-00-00 00:00:00',ULTIMO_LOGIN_FIM DATETIME DEFAULT '0000-00-00 00:00:00',DATACAD DATETIME DEFAULT '0000-00-00 00:00:00',EDITA_CONTATOS ENUM('SIM','NAO') DEFAULT NULL,DESATIVAR_EXIBICAO_WHATS TINYINT DEFAULT 0) ENGINE=InnoDB DEFAULT CHARSET=latin1`);
+      const extra = index ? ",ALTERA_SENHA ENUM('SIM','NAO') DEFAULT 'SIM'" : ",CODTELEFONIA VARCHAR(255),WHATSAPP VARCHAR(50),NOME_EXIBICAO VARCHAR(60),limite_diario_agendamento INT";
+      await connection.query(`CREATE TABLE operadores (CODIGO INT PRIMARY KEY DEFAULT 0,NOME VARCHAR(255),LOGIN VARCHAR(255) UNIQUE,SENHA VARCHAR(255),EMAIL VARCHAR(255),NIVEL ENUM('ATIVO','RECEP','AMBOS','ADMIN'${index?'':",'EXTERNO'"}) DEFAULT NULL,ATIVO ENUM('SIM','NAO') DEFAULT 'SIM',SETOR INT DEFAULT 0,CODIGO_ERP VARCHAR(255) UNIQUE DEFAULT '',EXPIRA_EM DATE DEFAULT '0000-00-00',ULTIMO_LOGIN_INI DATETIME DEFAULT '0000-00-00 00:00:00',ULTIMO_LOGIN_FIM DATETIME DEFAULT '0000-00-00 00:00:00',DATACAD DATETIME DEFAULT '0000-00-00 00:00:00',EDITA_CONTATOS ENUM('SIM','NAO') DEFAULT NULL,DESATIVAR_EXIBICAO_WHATS TINYINT DEFAULT 0${extra}) ENGINE=InnoDB DEFAULT CHARSET=latin1`);
       await connection.query("SET SESSION sql_mode='STRICT_TRANS_TABLES,NO_ZERO_DATE,NO_ZERO_IN_DATE,NO_ENGINE_SUBSTITUTION'");
     }
   },30000);
@@ -53,9 +54,46 @@ describe.skipIf(!enabled)('user registration with real MySQL and legacy defaults
       await expect(service.detail({...session(db),role:'ATIVO'},'1')).rejects.toMatchObject({status:403});
     });
   }
+  it('keeps registration available before the session revocation migration without enabling new permissions',async()=>{
+    const db=databases[1]!, actor=session(db);
+    const schema=await service.schema(actor);
+    expect(schema.validityAvailable).toBe(false);
+    expect(schema.fields.some(field=>["EXCLUI_CONTATOS","ALTERA_SENHA"].includes(field.name))).toBe(false);
+    const record=await service.create(actor,{NOME:"Antes",LOGIN:"legacy-access",NIVEL:"ATIVO",SENHA:"local-only"});
+    expect(record.validityAvailable).toBe(false);
+    expect(record.record).not.toHaveProperty("ALTERA_SENHA");
+    const id=String(record.record["CODIGO"]);
+    const updated=await service.patch(actor,id,{version:record.version,changes:{NOME:"Depois"}});
+    expect(updated.validityAvailable).toBe(false);
+    for (const key of ["ALTERA_SENHA","EXCLUI_CONTATOS"]) {
+      await expect(service.patch(actor,id,{version:updated.version,changes:{[key]:"SIM"}})).rejects.toMatchObject({status:400});
+    }
+    const [rows]=await connections.get(db).query("SELECT ALTERA_SENHA FROM operadores WHERE CODIGO=?",[id]);
+    expect(rows[0].ALTERA_SENHA).toBe("NAO");
+  });
   it('exposes only tenant supported roles and keeps equal IDs isolated',async()=>{
     expect((await service.schema(session(databases[0]!))).fields.find(field=>field.name==='NIVEL')!.options).toContain('EXTERNO');
     expect((await service.schema(session(databases[1]!))).fields.find(field=>field.name==='NIVEL')!.options).not.toContain('EXTERNO');
     const row=await service.detail(session(databases[0]!), '1');await expect(service.patch(session(databases[1]!),'1',{version:row.version,changes:{NOME:'Cross tenant'}})).rejects.toMatchObject({status:409});
+  });
+  it("uses the tenant's physical fields, preserves legacy email and supports an omitted WhatsApp column", async () => {
+    const [supported, legacy] = databases as [string, string];
+    await connections.get(supported).query("UPDATE operadores SET EMAIL='endereco antigo' WHERE CODIGO=1");
+    const old = await service.detail(session(supported), "1");
+    const changed = await service.patch(session(supported), "1", { version: old.version, changes: {
+      EMAIL: "endereco antigo", CODTELEFONIA: "0007", WHATSAPP: "5554999999999",
+      NOME_EXIBICAO: "Atendimento", LIMITE_DIARIO_AGENDAMENTO: 3,
+    } });
+    expect(changed.record).toMatchObject({
+      EMAIL: "endereco antigo", CODTELEFONIA: "0007", WHATSAPP: "5554999999999",
+      NOME_EXIBICAO: "Atendimento", LIMITE_DIARIO_AGENDAMENTO: 3,
+    });
+    expect(changed.record).not.toHaveProperty("limite_diario_agendamento");
+    await expect(service.patch(session(supported), "1", { version: changed.version, changes: { EMAIL: "novo invalido" } }))
+      .rejects.toMatchObject({ status: 400 });
+    const input = { NOME: "Legado", LOGIN: "compat", SENHA: "local-fixture-only", NIVEL: "ATIVO" };
+    await expect(service.create(session(legacy), { ...input, WHATSAPP: "5554999999999" })).rejects.toMatchObject({ status: 400 });
+    const created = await service.create(session(legacy), { ...input, WHATSAPP: "" });
+    expect(created.record).not.toHaveProperty("WHATSAPP");
   });
 });

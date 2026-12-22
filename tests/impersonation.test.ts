@@ -1,6 +1,10 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import jwt from "jsonwebtoken";
 import instancesService from "../src/services/instances.service";
+import { getOperatorAccess } from "../src/services/operator-access.service";
+
+vi.mock("../src/services/operator-access.service", () => ({ getOperatorAccess: vi.fn() }));
+const access = { canChangePassword: true, expiresAt: null, revokedThrough: 0 };
 
 process.env.JWT_SECRET_KEY = "test-impersonation-secret";
 process.env.AUTH_REFRESH_ENABLED = "false";
@@ -16,6 +20,7 @@ beforeAll(async () => { auth = (await import("../src/services/auth.service")).de
 beforeEach(() => {
   row = undefined; admin = { ...actor }; operator = { ...target };
   vi.restoreAllMocks();
+  vi.mocked(getOperatorAccess).mockReset().mockResolvedValue(access);
   vi.spyOn(instancesService, "executeQuery").mockImplementation((async (_instance, sql, args: unknown[]) => {
     if (sql.includes("SELECT * FROM operadores")) return [Number(args[0]) === 1 ? admin : operator];
     if (sql.includes("CREATE TABLE")) return {};
@@ -25,7 +30,7 @@ beforeEach(() => {
     }
     if (sql.includes("SELECT actor_id")) {
       return row && !row.revoked && row.id === args[0] && row.hash === args[1] && Number(row.redeemed) === args[2]
-        ? [{ actor_id: row.actor, user_id: row.user }] : [];
+        ? [{ actor_id: row.actor, user_id: row.user, auth_time: Math.floor(Date.now() / 1000) }] : [];
     }
     if (sql.includes("SET redeemed = 1")) {
       if (!row || row.redeemed || row.hash !== args[2]) return { affectedRows: 0 };
@@ -42,6 +47,20 @@ beforeEach(() => {
 const session = { instance: "tenant", userId: 1, sectorId: 1, role: "ADMIN", name: "Admin" };
 
 describe("impersonation", () => {
+  it.each([1, 2])("respects the earlier expiry and revocation of user %i throughout impersonation", async id => {
+    let expiresAt = Date.now() - 1;
+    let revokedThrough = 0;
+    vi.mocked(getOperatorAccess).mockImplementation(async (_, userId) =>
+      userId === id ? { ...access, expiresAt, revokedThrough } : access);
+    await expect(auth.startImpersonation(session, 2)).rejects.toMatchObject({ code: "CRM_ACCESS_EXPIRED" });
+    expiresAt = Date.now() + 40_000;
+    const handoff = await auth.startImpersonation(session, 2);
+    const result = await auth.useImpersonation("tenant", handoff, true);
+    expect(result).toMatchObject({ accessExpiresAt: expiresAt, canChangePassword: false });
+    revokedThrough = Math.floor(Date.now() / 1000);
+    await expect(auth.recoverSessionData(result.token)).rejects.toMatchObject({ code: "CRM_ACCESS_REVOKED" });
+    await expect(auth.useImpersonation("tenant", result.credential, false)).rejects.toMatchObject({ code: "CRM_ACCESS_REVOKED" });
+  });
   it("redeems once, issues target identity, refreshes and revokes independently", async () => {
     const handoff = await auth.startImpersonation(session, 2);
     const insert = vi.mocked(instancesService.executeQuery).mock.calls.find((call) => call[1].includes("INSERT INTO auth_impersonation"));
