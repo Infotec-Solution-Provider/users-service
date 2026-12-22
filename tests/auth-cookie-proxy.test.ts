@@ -4,8 +4,9 @@ import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleRequestError } from "@rgranatodutra/http-errors";
 
-const { executeQuery } = vi.hoisted(() => ({ executeQuery: vi.fn() }));
+const { executeQuery, getOperatorAccess } = vi.hoisted(() => ({ executeQuery: vi.fn(), getOperatorAccess: vi.fn() }));
 vi.mock("../src/services/instances.service", () => ({ default: { executeQuery } }));
+vi.mock("../src/services/operator-access.service", () => ({ getOperatorAccess }));
 
 type StoredSession = {
 	session_id: string;
@@ -19,6 +20,7 @@ type StoredSession = {
 
 beforeEach(() => {
 	vi.resetModules();
+	getOperatorAccess.mockReset().mockResolvedValue({ canChangePassword: false, expiresAt: null, revokedThrough: 0 });
 	vi.stubEnv("JWT_SECRET_KEY", "local-http-test-jwt-secret");
 	vi.stubEnv("REFRESH_TOKEN_PEPPER", "local-http-test-refresh-pepper");
 	vi.stubEnv("AUTH_REFRESH_ENABLED", "true");
@@ -74,6 +76,35 @@ async function withAuthServer(prefix: string, run: (base: string) => Promise<voi
 }
 
 describe("HTTP login, reload refresh and logout cookie scope", () => {
+	it("reports expired access consistently and clears only the expired refresh cookie", async () => {
+		await withAuthServer("/api", async base => {
+			const login = () => fetch(base + "/api/auth/login", {
+				method: "POST", headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({ instance: "tenant-a", LOGIN: "operator", SENHA: "local-password" }),
+			});
+			const response = await login();
+			const { data } = await response.json();
+			expect(data.user).not.toHaveProperty("SENHA");
+			const cookie = cookieForPath(response.headers.get("set-cookie")!, "/api/auth/refresh")!;
+			const session = () => fetch(base + "/api/auth/session", { headers: { Authorization: "Bearer " + data.token } });
+			getOperatorAccess.mockRejectedValueOnce(new Error("private upstream message"));
+			const unavailable = await session();
+			expect(unavailable.status).toBe(503);
+			expect(await unavailable.json()).toMatchObject({ code: "CRM_ACCESS_UNAVAILABLE" });
+			getOperatorAccess.mockResolvedValue({ canChangePassword: false, expiresAt: Date.now(), revokedThrough: 0 });
+			const refresh = await fetch(base + "/api/auth/refresh", {
+				method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
+				body: JSON.stringify({ instance: "tenant-a" }),
+			});
+			expect(refresh.headers.get("set-cookie")).toContain("Expires=Thu, 01 Jan 1970");
+			for (const rejected of [refresh, await login(), await session()]) {
+				expect(rejected.status).toBe(401);
+				expect(rejected.headers.get("cache-control")).toBe("no-store");
+				expect(await rejected.json()).toEqual({ code: "CRM_ACCESS_EXPIRED", message: "Seu acesso venceu. Peça a renovação ao administrador." });
+			}
+		});
+	});
+
 	it.each([
 		{ prefix: "/api", cookiePath: "/api/auth", configured: "" },
 		{ prefix: "/_svc/users/api", cookiePath: "/_svc/users/api/auth", configured: "/_svc/users/api/auth" },

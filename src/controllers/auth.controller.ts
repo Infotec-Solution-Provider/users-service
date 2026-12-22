@@ -1,5 +1,6 @@
 import { BadRequestError, UnauthenticatedError } from "@rgranatodutra/http-errors";
-import { Request, Response, Router } from "express";
+import { NextFunction, Request, Response, Router } from "express";
+import { OperatorAccessError } from "../services/session-access";
 import AuthService from "../services/auth.service";
 import loginRateLimit from "../middlewares/login-rate-limit.middleware";
 import { resolveAuthCookiePath } from "../utils/auth-cookie-path";
@@ -20,6 +21,12 @@ class AuthController {
 		this.router.post("/auth/impersonation/redeem", this.redeemImpersonation.bind(this));
 		this.router.post("/auth/impersonation/refresh", this.refreshImpersonation.bind(this));
 		this.router.post("/auth/impersonation/end", this.endImpersonation.bind(this));
+		this.router.use((error: unknown, req: Request, res: Response, next: NextFunction) => {
+			if (!(error instanceof OperatorAccessError)) return next(error);
+			if (req.path === "/auth/refresh" && typeof req.body?.instance === "string")
+				res.clearCookie(AuthService.getRefreshCookieName(req.body.instance), this.cookieOptions());
+			error.sendResponse(res);
+		});
 	}
 
 	private async startImpersonation(req: Request, res: Response): Promise<Response> {
@@ -100,6 +107,7 @@ class AuthController {
 	}
 
 	private async recoverSessionData(req: Request, res: Response): Promise<Response> {
+		res.set("Cache-Control", "no-store");
 		const authorization = req.headers["authorization"];
 		if (!authorization) throw new UnauthenticatedError("token not provided");
 		const token = authorization.replaceAll("Bearer ", "").trim();

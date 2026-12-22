@@ -8,9 +8,12 @@ const mocks = vi.hoisted(() => ({ query: vi.fn(), session: vi.fn() }));
 vi.mock("../src/services/instances.service", () => ({ default: { executeQuery: mocks.query } }));
 vi.mock("../src/services/auth.service", () => ({ default: { recoverSessionData: mocks.session } }));
 import router from "../src/admin/authorization";
+import { getOperatorAccess } from "../src/services/operator-access.service";
+vi.mock("../src/services/operator-access.service", () => ({ getOperatorAccess: vi.fn() }));
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(getOperatorAccess).mockResolvedValue({ expiresAt: null, canChangePassword: false, revokedThrough: 0 });
   mocks.session.mockResolvedValue({ instance: "infotec", userId: 7, role: "ADMIN" });
   mocks.query.mockResolvedValue([{ CODIGO: 7, NOME: "Admin atual", NIVEL: "ADMIN", ATIVO: "SIM" }]);
 });
@@ -30,8 +33,16 @@ describe("live Infotec administration authorization", () => {
   it("uses the authenticated tenant and the current safe operator projection", async () => {
     const result = await request("Bearer test");
     expect(result.status).toBe(200); expect(result.cache).toBe("no-store, private");
-    expect(result.body).toEqual({ actor: { instance: "infotec", userId: 7, role: "ADMIN", name: "Admin atual" } });
+    expect(result.body).toEqual({ actor: { instance: "infotec", userId: 7, role: "ADMIN", name: "Admin atual", accessExpiresAt: null } });
     expect(mocks.query).toHaveBeenCalledWith("infotec", "SELECT CODIGO,NOME,NIVEL,ATIVO FROM operadores WHERE CODIGO=? LIMIT 1", [7]);
+  });
+  it("keeps the CRM login time on the independent cookie and rejects expired or revoked accounts", async () => {
+    mocks.session.mockResolvedValue({ instance: "infotec", userId: 7, role: "ADMIN", auth_time: 1000, iat: 2000 });
+    expect((await request("Bearer test")).body.actor.auth_time).toBe(1000);
+    vi.mocked(getOperatorAccess).mockResolvedValueOnce({ expiresAt: null, canChangePassword: false, revokedThrough: 1000 });
+    expect((await request("Bearer test")).status).toBe(401);
+    vi.mocked(getOperatorAccess).mockResolvedValueOnce({ expiresAt: Date.now(), canChangePassword: false, revokedThrough: 0 });
+    expect((await request("Bearer test")).status).toBe(401);
   });
   it("rejects administrators of another tenant without reading its CRM", async () => {
     mocks.session.mockResolvedValue({ instance: "other", userId: 7, role: "ADMIN" });

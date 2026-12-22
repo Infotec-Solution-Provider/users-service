@@ -6,6 +6,8 @@ import authService from '../services/auth.service';
 import { crmTenantAuthentication } from '../middlewares/crm-tenant-scope.middleware';
 import { assertDeactivationReceipt, needsDeactivationReview, userDeactivation } from "../services/user-deactivation.service";
 import { requestsDeactivation } from "../services/user-deactivation.guard";
+import { operatorFilters } from "../services/operator-filters.service";
+import { notifyOperatorAccessChanged } from "../services/access-notification.service";
 export function createUserRegistrationRouter(service:UserRegistrationService=registration,authenticator=isAuthenticated,revoke=authService.revokeUserSessions.bind(authService), deactivation=userDeactivation){
   const router=Router();
   const authenticate=crmTenantAuthentication(authenticator);
@@ -13,6 +15,13 @@ export function createUserRegistrationRouter(service:UserRegistrationService=reg
   router.get('/crm/user-registration/schema',authenticate,async(req,res)=>res.json({data:await service.schema(req.session)}));
   router.get('/crm/user-registration/:id',authenticate,async(req,res)=>res.json({data:await service.detail(req.session,req.params['id'])}));
   router.post('/crm/user-registration',authenticate,async(req,res)=>res.status(201).json({data:await service.create(req.session,req.body)}));
+  const filtersPath = "/crm/user-registration/:id/filters";
+  router.get(filtersPath, authenticate, async (req, res) => {
+    res.json({ data: await operatorFilters(req.session, id(req.params["id"])) });
+  });
+  router.patch(filtersPath, authenticate, async (req, res) => {
+    res.json({ data: await operatorFilters(req.session, id(req.params["id"]), req.body ?? {}) });
+  });
   const deactivationPath = "/crm/user-registration/:id/deactivation";
   router.get(deactivationPath, authenticate, async (req, res) => {
     res.json({ data: await deactivation(req.session, id(req.params["id"]), "preview") });
@@ -22,7 +31,7 @@ export function createUserRegistrationRouter(service:UserRegistrationService=reg
     const data = await deactivation(req.session, operatorId, "apply", req.body);
     assertDeactivationReceipt(data, operatorId, req.body?.operationId);
     try {
-      await revoke(req.session.instance, operatorId);
+      await Promise.all([revoke(req.session.instance, operatorId), notifyOperatorAccessChanged(req.session.instance, operatorId)]);
     } catch {
       throw new CatalogError(503, "CRM_USER_WRITE_UNKNOWN",
         "A baixa foi gravada. Repita a confirmação para atualizar as sessões e consultar o comprovante.", "UNKNOWN");
@@ -41,7 +50,16 @@ export function createUserRegistrationRouter(service:UserRegistrationService=reg
   router.patch('/crm/user-registration/:id',authenticate,async(req,res)=>{
     if (req.body?.changes && requestsDeactivation(req.body.changes)) throw needsDeactivationReview();
     const data=await service.patch(req.session,req.params['id'],req.body);
-    if(['SENHA','NIVEL','ATIVO'].some(key=>Object.hasOwn(req.body.changes,key)))try{await revoke(req.session.instance,Number(req.params['id']))}catch{throw new CatalogError(503,'CRM_USER_WRITE_UNKNOWN','Cadastro salvo; não foi possível confirmar a atualização das sessões. Recarregue antes de continuar.','UNKNOWN')}
+    const operatorId = Number(req.params['id']);
+    const changed = (key: string) => Object.hasOwn(req.body.changes, key);
+    try {
+      if (['SENHA','NIVEL','ATIVO'].some(changed)) await revoke(req.session.instance, operatorId);
+      if (['NIVEL','LOGIN','ATIVO','ALTERA_SENHA'].some(changed)) {
+        await notifyOperatorAccessChanged(req.session.instance, operatorId);
+      }
+    } catch {
+      throw new CatalogError(503,'CRM_USER_WRITE_UNKNOWN','Cadastro salvo. Não foi possível confirmar a atualização das sessões. Recarregue antes de continuar.','UNKNOWN');
+    }
     res.json({data});
   });
   router.use((error:unknown,_req:Request,res:Response,next:NextFunction)=>{if(!(error instanceof CatalogError))return next(error);return res.status(error.status).json({code:error.code,message:error.message,...(error.outcome?{outcome:error.outcome}:{})})});

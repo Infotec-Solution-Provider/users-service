@@ -7,14 +7,22 @@ import { writeExtension } from "./extension-assignment.client";
 type FieldType = "text" | "password" | "number" | "date" | "select";
 export interface UserRegistrationField { name: string; type: FieldType; label: string; group: string; nullable: boolean; maxLength?: number; options?: string[]; requiredOnCreate?: boolean }
 interface Column { COLUMN_NAME: string; COLUMN_TYPE: string; IS_NULLABLE: string; COLUMN_DEFAULT: string | null; EXTRA: string }
-interface Schema { fields: UserRegistrationField[]; columns: Column[] }
+interface Schema { fields: UserRegistrationField[]; columns: Column[]; physicalNames: Map<string, string>; validityAvailable: boolean }
 const descriptions: Record<string, [FieldType, string, string]> = {
   ASTERISK_RAMAL:["text","Ramal Asterisk","Telefonia"],
-  NOME:["text","Nome","Identificação"], LOGIN:["text","Login","Acesso"], SENHA:["password","Senha","Acesso"], EMAIL:["text","E-mail","Identificação"],
+  NOME:["text","Nome","Identificação"], NOME_EXIBICAO:["text","Nome de exibição","Identificação"],
+  LOGIN:["text","Login","Acesso"], SENHA:["password","Senha","Acesso"], EMAIL:["text","E-mail de contato","Identificação"],
+  WHATSAPP:["text","Número de WhatsApp","WhatsApp"],
   NIVEL:["select","Perfil de acesso","Acesso"], ATIVO:["select","Ativo","Acesso"], EXPIRA_EM:["date","Acesso válido até","Acesso"],
   SETOR:["number","Código do setor","Organização"], CODIGO_ERP:["text","Código ERP","Organização"],
+  OMNI:["number","Identificador OMNI","Organização"],
+  CODTELEFONIA:["text","Código de telefonia","Telefonia"], IDCAMPANHA_WEON:["text","ID da campanha WeON","Telefonia"],
+  CODEC:["text","Codecs do Delphi","Telefonia"],
+  LIGA_REPRESENTANTE_DIAS:["number","Dias para ligar ao representante","Telefonia"],
+  LIMITE_DIARIO_AGENDAMENTO:["number","Limite diário individual","Agendamento"],
   AVATAR_ID:["number","Avatar","Identificação"],
-  EDITA_CONTATOS:["select","Pode editar contatos","Permissões CRM"], VISUALIZA_COMPRAS:["select","Pode visualizar compras","Permissões CRM"],
+  EDITA_CONTATOS:["select","Incluir e editar contatos","Permissões CRM"], VISUALIZA_COMPRAS:["select","Pode visualizar compras","Permissões CRM"],
+  EXCLUI_CONTATOS:["select","Excluir contatos","Permissões CRM"],
   CADASTRO:["select","Edição do cadastro","Permissões CRM"], ALTERA_SENHA:["select","Pode alterar senha","Permissões CRM"],
   AGENDA_LIG:["select","Agenda de ligações","Permissões CRM"], LIGA_REPRESENTANTE:["select","Ligação para representante","Permissões CRM"],
   FILTRA_DDD:["select","Filtrar por DDD","Permissões CRM"], FILTRA_ESTADO:["select","Filtrar por estado","Permissões CRM"],
@@ -37,12 +45,18 @@ export class UserRegistrationService {
   }
   private async metadata(instance:string):Promise<Schema>{
     const columns=await this.execute<Column[]>(instance,"SELECT COLUMN_NAME,COLUMN_TYPE,IS_NULLABLE,COLUMN_DEFAULT,EXTRA FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='operadores' ORDER BY ORDINAL_POSITION",[]);
-    if(!Array.isArray(columns)||columns.length>500||!columns.some(column=>column.COLUMN_NAME==='CODIGO')||columns.some(column=>!/^[A-Za-z_][A-Za-z0-9_]*$/.test(column.COLUMN_NAME)))throw new Error('Unsupported users schema');
+    if(!Array.isArray(columns)||columns.length>500||columns.some(column=>!/^[A-Za-z_][A-Za-z0-9_]*$/.test(column.COLUMN_NAME)))throw new Error('Unsupported users schema');
+    const physicalNames = new Map(columns.map(column => [column.COLUMN_NAME.toUpperCase(), column.COLUMN_NAME]));
+    if (!physicalNames.has("CODIGO")) throw new Error("Missing operator identifier");
+    const validityAvailable = physicalNames.has("CRM_REVOGADO_ATE");
     const fields:UserRegistrationField[]=[];
     for(const column of columns){
-      const spec=descriptions[column.COLUMN_NAME];if(!spec)continue;
+      const name = column.COLUMN_NAME.toUpperCase();
+      // Legacy CRMs can store this flag but cannot yet revoke sessions on password change.
+      if (name === "ALTERA_SENHA" && !validityAvailable) continue;
+      const spec=descriptions[name];if(!spec)continue;
       const [type,label,group]=spec;
-      const field:UserRegistrationField={name:column.COLUMN_NAME,type,label,group,nullable:column.IS_NULLABLE==='YES',...(required.has(column.COLUMN_NAME)?{requiredOnCreate:true}:{})};
+      const field:UserRegistrationField={name,type,label,group,nullable:column.IS_NULLABLE==='YES',...(required.has(name)?{requiredOnCreate:true}:{})};
       const length=column.COLUMN_TYPE.match(/^(?:var)?char\((\d+)\)/i);if(length)field.maxLength=Number(length[1]);
       if(type==='select'){
         const options=[...column.COLUMN_TYPE.matchAll(/'([^']*)'/g)].map(match=>match[1]!);
@@ -51,11 +65,16 @@ export class UserRegistrationService {
       fields.push(field);
     }
     if([...required].some(name=>!fields.some(field=>field.name===name)))throw new Error('Missing required user columns');
-    return {fields,columns};
+    return {fields,columns,physicalNames,validityAvailable};
   }
   private async row(instance:string,schema:Schema,userId:number):Promise<Row|null>{
     const columns=['CODIGO',...schema.fields.map(field=>field.name)];
-    const select=columns.map(key=>schema.fields.find(field=>field.name===key)?.type==='date'?`CAST(${quote(key)} AS CHAR) AS ${quote(key)}`:quote(key)).join(',');
+    const select = columns.map(key => {
+      const physical = schema.physicalNames.get(key) ?? key;
+      const column = quote(physical);
+      if (schema.fields.find(field => field.name === key)?.type === "date") return `CAST(${column} AS CHAR) AS ${quote(key)}`;
+      return physical === key ? column : `${column} AS ${quote(key)}`;
+    }).join(",");
     const rows=await this.execute<Row[]>(instance,`SELECT ${select} FROM operadores WHERE CODIGO=? LIMIT 1`,[userId]);
     if(!Array.isArray(rows))throw new Error('Invalid user response');
     const row=rows[0];if(!row)return null;
@@ -63,7 +82,7 @@ export class UserRegistrationService {
     return Object.fromEntries(columns.map(key=>[key,row[key]!])) as Row;
   }
   private version(instance:string,row:Row):string{return createHmac('sha256',this.versionKey).update(JSON.stringify([instance,row])).digest('hex')}
-  private response(instance:string,row:Row,schema:Schema){return {record:Object.fromEntries(Object.entries(row).filter(([key])=>key!=='SENHA')),version:this.version(instance,row),fields:schema.fields}}
+  private response(instance:string,row:Row,schema:Schema){return {record:Object.fromEntries(Object.entries(row).filter(([key])=>key!=='SENHA')),version:this.version(instance,row),fields:schema.fields,validityAvailable:schema.validityAvailable}}
   private value(field:UserRegistrationField,value:unknown):string|number|null{
     if(value===null){if(!field.nullable||required.has(field.name))return invalid(`Informe ${field.label.toLowerCase()}.`);return null}
     if(field.type==='number'){
@@ -79,27 +98,50 @@ export class UserRegistrationService {
     }else{
       if([...text].length>(field.maxLength??255)||/[^\u0020-\u007e\u00a0-\u00ff]/.test(text))return invalid(`${field.label}: texto incompatível com o CRM.`);
       if(required.has(field.name)&&!text.length)return invalid(`Informe ${field.label.toLowerCase()}.`);
+      if (field.name === "EMAIL" && text && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text)) {
+        return invalid("Informe um endereço de e-mail de contato válido.");
+      }
       if(field.name==='CODIGO_ERP'&&!text.length)return null;
     }
     return text;
   }
-  async schema(session:unknown){admin(session);return this.safe(async()=>({fields:(await this.metadata(session.instance)).fields}))}
+  async schema(session:unknown){
+    admin(session);
+    return this.safe(async()=>{
+      const { fields, validityAvailable } = await this.metadata(session.instance);
+      return { fields, validityAvailable };
+    });
+  }
   async detail(session:unknown,rawId:unknown){admin(session);const userId=id(rawId);return this.safe(async()=>{const schema=await this.metadata(session.instance),row=await this.row(session.instance,schema,userId);if(!row)throw new CatalogError(404,'CRM_USER_NOT_FOUND','Usuário não encontrado.');return this.response(session.instance,row,schema)})}
   async create(session:unknown,input:unknown){
     admin(session);return this.safe(async()=>{
-      const schema=await this.metadata(session.instance),data=object(input,schema.fields.map(field=>field.name)),values:Row={};
+      const schema = await this.metadata(session.instance);
+      // Os formulários legados enviam WhatsApp vazio mesmo nos CRMs sem essa coluna.
+      if (input && typeof input === "object" && !Array.isArray(input) && Object.hasOwn(input, "WHATSAPP") &&
+          !schema.fields.some(field => field.name === "WHATSAPP")) {
+        const { WHATSAPP, ...otherFields } = input as Record<string, unknown>;
+        if (WHATSAPP === "" || WHATSAPP === null) input = otherFields;
+      }
+      const data=object(input,schema.fields.map(field=>field.name)),values:Row={};
       for(const field of schema.fields){if(Object.hasOwn(data,field.name))values[field.name]=this.value(field,data[field.name]);else if(field.requiredOnCreate)return invalid(`Informe ${field.label.toLowerCase()}.`)}
-      if(!Object.hasOwn(values,'ATIVO'))values['ATIVO']='SIM';
+      if(!Object.hasOwn(values,'ATIVO')&&schema.physicalNames.has('ATIVO'))values['ATIVO']='SIM';
+      const defaults = { CADASTRO: "TOTAL", EDITA_CONTATOS: "SIM", EXCLUI_CONTATOS: "NAO", ALTERA_SENHA: "NAO" };
+      for (const [field, fallback] of Object.entries(defaults)) {
+        if (schema.physicalNames.has(field) && values[field] == null) values[field] = fallback;
+      }
       if(!Object.hasOwn(values,'CODIGO_ERP')&&schema.fields.some(field=>field.name==='CODIGO_ERP'))values['CODIGO_ERP']=null;
-      for(const column of schema.columns)if(column.IS_NULLABLE==='YES'&&/^0000/.test(String(column.COLUMN_DEFAULT))&&!Object.hasOwn(values,column.COLUMN_NAME))values[column.COLUMN_NAME]=null;
-      if(schema.columns.some(column=>column.COLUMN_NAME==='DATACAD')&&values['DATACAD']===null)delete values['DATACAD'];
+      for (const column of schema.columns) {
+        const name = column.COLUMN_NAME.toUpperCase();
+        if (column.IS_NULLABLE === "YES" && /^0000/.test(String(column.COLUMN_DEFAULT)) && !Object.hasOwn(values, name)) values[name] = null;
+      }
+      if (values["DATACAD"] === null) delete values["DATACAD"];
       if (Object.hasOwn(values, "ASTERISK_RAMAL")) {
         const created = await this.assign<{ CODIGO: number }>(session.instance, { kind: "create", changes: values });
         const row = await this.row(session.instance, schema, created.CODIGO);
         if (!row) throw new Error("Created user unavailable");
         return this.response(session.instance, row, schema);
       }
-      const keys=Object.keys(values),hasDate=schema.columns.some(column=>column.COLUMN_NAME==='DATACAD');
+      const keys=Object.keys(values),hasDate=schema.physicalNames.has('DATACAD');
       const result=await this.execute<{affectedRows:number}>(session.instance,`INSERT INTO operadores (CODIGO,${keys.map(quote).join(',')}${hasDate?',DATACAD':''}) SELECT GREATEST(COALESCE(MAX(CODIGO),0),0)+1,${keys.map(()=>'?').join(',')}${hasDate?',UTC_TIMESTAMP()':''} FROM operadores HAVING GREATEST(COALESCE(MAX(CODIGO),0),0)<2147483647`,Object.values(values));
       if(result?.affectedRows!==1)throw new Error('User allocation failed');
       const found=await this.execute<Array<{CODIGO:number}>>(session.instance,'SELECT CODIGO FROM operadores WHERE LOGIN=? LIMIT 2',[values['LOGIN']]);
@@ -116,7 +158,15 @@ export class UserRegistrationService {
       if(!Object.keys(changes).length)return invalid('Informe os campos que deseja alterar.');
       const before=await this.row(session.instance,schema,userId);if(!before)throw new CatalogError(404,'CRM_USER_NOT_FOUND','Usuário não encontrado.');
       if(this.version(session.instance,before)!==body['version'])throw new CatalogError(409,'CRM_USER_CHANGED','O cadastro foi alterado. Recarregue para continuar.');
-      const values:Row={};for(const [key,value] of Object.entries(changes))values[key]=this.value(schema.fields.find(field=>field.name===key)!,value);
+      const values: Row = {};
+      for (const [key, value] of Object.entries(changes)) {
+        // Endereços antigos já gravados podem estar fora do formato atual.
+        values[key] = key === "EMAIL" && value === before[key] ? before[key]! :
+          this.value(schema.fields.find(field => field.name === key)!, value);
+      }
+      if (userId === session.userId && Object.hasOwn(values, "SENHA")) {
+        throw new CatalogError(403, "CRM_SELF_PASSWORD", "Para trocar sua própria senha, use o menu do perfil.");
+      }
       const deactivating=requestsDeactivation(values);
       if (Object.hasOwn(values, "ASTERISK_RAMAL")) {
         await this.assign(session.instance, { kind: "operator", operatorId: userId, changes: values, expected: Object.fromEntries(schema.fields.map(field => [field.name, before[field.name]])), deactivating });

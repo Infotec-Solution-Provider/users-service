@@ -3,7 +3,8 @@ import express from "express";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { CatalogError } from "../src/services/crm-catalogs/contract";
 
-const deps = vi.hoisted(() => ({ patch: vi.fn(), update: vi.fn(), revoke: vi.fn(), legacy: vi.fn(), execute: vi.fn() }));
+const deps = vi.hoisted(() => ({ patch: vi.fn(), update: vi.fn(), revoke: vi.fn(), notify: vi.fn(), legacy: vi.fn(), execute: vi.fn() }));
+vi.mock("../src/services/access-notification.service", () => ({ notifyOperatorAccessChanged: deps.notify }));
 vi.mock("../src/middlewares/is-authenticated.middleware", () => ({
   default: (req: any, _res: any, next: any) => { req.session = { instance: "tenant-a", userId: 1, role: "ADMIN" }; next(); },
 }));
@@ -50,6 +51,7 @@ describe("deactivation HTTP routes", () => {
     expect(response.status).toBe(409);
     expect((await response.json()).code).toBe("CRM_USER_DEACTIVATION_REVIEW");
     expect(deps.patch).not.toHaveBeenCalled();
+    expect(deps.notify).not.toHaveBeenCalled();
     expect(deps.update).not.toHaveBeenCalled();
     expect(deps.revoke).not.toHaveBeenCalled();
   });
@@ -61,6 +63,7 @@ describe("deactivation HTTP routes", () => {
     expect(deps.legacy).toHaveBeenCalledWith(expect.objectContaining({ instance: "tenant-a", userId: 1 }), 7);
     expect(deps.update).not.toHaveBeenCalled();
     expect(deps.revoke).toHaveBeenCalledWith("tenant-a", 7);
+    expect(deps.notify).toHaveBeenCalledWith("tenant-a", 7);
   });
 
   it("binds preview, confirmation and revocation to the session and receipt", async () => {
@@ -78,5 +81,7 @@ describe("deactivation HTTP routes", () => {
     deps.execute.mockResolvedValueOnce({ operatorId: 7, operationId: input.operationId });
     expect((await request("POST", path, input)).status).toBe(200);
     expect(deps.revoke).toHaveBeenCalledWith("tenant-a", 7);
+    expect(deps.notify).toHaveBeenCalledTimes(1);
+    expect(deps.notify).toHaveBeenCalledWith("tenant-a", 7);
   });
 });

@@ -9,6 +9,8 @@ vi.mock("../src/services/users.service", () => ({ default: { getSipConfigByOpera
 vi.mock("../src/services/webrtc-settings.service", () => ({ default: { get: mocks.get, getEnabled: mocks.getEnabled, save: mocks.save } }));
 vi.mock("../src/services/instances.service", () => ({ default: { executeQuery: mocks.executeQuery } }));
 import router from "../src/controllers/webrtc.controller";
+import { getOperatorAccess } from "../src/services/operator-access.service";
+vi.mock("../src/services/operator-access.service", () => ({ getOperatorAccess: vi.fn() }));
 
 afterEach(() => { vi.resetAllMocks(); vi.unstubAllEnvs(); });
 const gatewayEnv = {
@@ -22,7 +24,8 @@ const operatorSip = { RAMAL_SIP: "4003", LOGIN_SIP: "4003", SENHA_SIP: "test-onl
 function stubGateway() { for (const [key, value] of Object.entries(gatewayEnv)) vi.stubEnv(key, value); }
 async function gatewayToken() {
   stubGateway();
-  mocks.recoverSessionData.mockResolvedValue({ instance: "tenant-a", userId: 7, role: "USER" });
+  vi.mocked(getOperatorAccess).mockResolvedValue({ expiresAt: null, canChangePassword: false, revokedThrough: 0 });
+  mocks.recoverSessionData.mockResolvedValue({ instance: "tenant-a", userId: 7, role: "USER", auth_time: 1000 });
   mocks.getEnabled.mockResolvedValue(gatewaySettings);
   mocks.getSipConfigByOperator.mockResolvedValue(operatorSip);
   const response = await request("/api/telephony/webrtc-config", "test-token");
@@ -156,6 +159,14 @@ describe("gateway mode", () => {
   });
 });
 describe("gateway authorization endpoint", () => {
+  it("refuses a gateway token after expiry or revocation of the original login", async () => {
+    const token = await gatewayToken();
+    for (const access of [{ expiresAt: Date.now(), revokedThrough: 0 }, { expiresAt: null, revokedThrough: 1000 }]) {
+      vi.mocked(getOperatorAccess).mockResolvedValue({ ...access, canChangePassword: false });
+      expect((await authorize(token)).status).toBe(403);
+    }
+    expect(mocks.get).not.toHaveBeenCalled();
+  });
   const authorize = (token: string, key = gatewayEnv.TELEPHONY_GATEWAY_API_KEY) =>
     request(`/api/telephony/gateway/authorize?token=${encodeURIComponent(token)}`, undefined, "GET", undefined, { "X-Telephony-Gateway-Key": key });
   it("marks only the current SIP extension of the authorized tenant and operator for recording", async () => {

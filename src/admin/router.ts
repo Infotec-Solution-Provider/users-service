@@ -2,7 +2,8 @@ import axios from "axios";
 import { Router } from "express";
 import { UnauthorizedError } from "@rgranatodutra/http-errors";
 import { AdminCommand, AdminProtocolError, createAdminHandler } from "./admin-protocol";
-import { authorizeAdminActor } from "./authorization";
+import { authorizeConsoleActor } from "./authorization";
+import { OperatorAccessError } from "../services/session-access";
 import instances from "../services/instances.service";
 import { isPbxAllowed, parsePbxAddress, readGatewayEnvironment } from "../services/telephony-gateway";
 
@@ -20,8 +21,12 @@ export function createAdminRouter() {
   const router = Router();
   router.post("/internal/admin", (req, res) => createAdminHandler("users", async (command, context) => {
     if (command.action === "authorizeActor" && command.source === "authorization" && command.tenant === "infotec") {
-      try { return { actor: await authorizeAdminActor(context.actor) }; }
-      catch (error) { if (error instanceof UnauthorizedError) throw new AdminProtocolError(403, "Administrador não está mais ativo ou autorizado."); throw error; }
+      try { return { actor: await authorizeConsoleActor(context.actor) }; }
+      catch (error) {
+        if (error instanceof UnauthorizedError || error instanceof OperatorAccessError)
+          throw new AdminProtocolError(403, "Administrador não está mais ativo ou autorizado.");
+        throw new AdminProtocolError(503, "Autorização administrativa indisponível.");
+      }
     }
     if (command.action === "listSources") return { sources: [
       { id: "crm", label: "Parâmetros CRM", category: "CRM", available: true },

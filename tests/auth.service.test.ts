@@ -1,6 +1,11 @@
 import jwt from "jsonwebtoken";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import instancesService from "../src/services/instances.service";
+import { getOperatorAccess } from "../src/services/operator-access.service";
+import { CatalogError } from "../src/services/crm-catalogs/contract";
+
+vi.mock("../src/services/operator-access.service", () => ({ getOperatorAccess: vi.fn() }));
+const access = { canChangePassword: true, expiresAt: null, revokedThrough: 0 };
 
 process.env.JWT_SECRET_KEY = "test-jwt-secret-with-sufficient-entropy";
 process.env.REFRESH_TOKEN_PEPPER = "test-refresh-pepper-with-sufficient-entropy";
@@ -23,6 +28,11 @@ const baseUser = {
   CODIGO: 42,
   LOGIN: "operator",
   SENHA: "secret",
+  ASTERISK_SENHA: "phone",
+  SENHAEMAILOPERADOR: "mail",
+  SIP_KEY: "sip-key",
+  API_KEY: "api-key",
+  CRM_REVOGADO_ATE: 123,
   SETOR: 7,
   NIVEL: "ADMIN",
   NOME: "Operator",
@@ -42,6 +52,7 @@ beforeEach(() => {
   user = { ...baseUser };
   vi.useRealTimers();
   vi.restoreAllMocks();
+  vi.mocked(getOperatorAccess).mockReset().mockResolvedValue(access);
   vi.spyOn(instancesService, "executeQuery").mockImplementation(
     (async (_instance: string, query: string, parameters: unknown[]) => {
       if (query.includes("SELECT * FROM operadores WHERE LOGIN")) return [user];
@@ -85,6 +96,84 @@ beforeEach(() => {
 });
 
 describe("refresh authentication", () => {
+  it("explains the missing sector before issuing an unusable session", async () => {
+    user = { ...baseUser, SETOR: null as unknown as number };
+    await expect(authService.login("tenant-a", "operator", "secret")).rejects.toThrow(/setor de atendimento/);
+    expect(session).toBeUndefined();
+  });
+
+  it("enforces a shortened deadline at the boundary, while allowing presence cleanup", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-01-02T02:59:59Z"));
+    const login = await authService.login("tenant-a", "operator", "secret");
+    expect(login).toMatchObject({ accessExpiresAt: null, canChangePassword: true });
+    const expiresAt = Date.now() + 1000;
+    vi.mocked(getOperatorAccess).mockResolvedValue({ ...access, expiresAt, canChangePassword: false });
+    expect(await authService.recoverSessionData(login.token)).toMatchObject({ accessExpiresAt: expiresAt, canChangePassword: false });
+    const refreshed = await authService.refresh("tenant-a", login.refreshToken!);
+    expect(jwt.decode(refreshed.token)).toMatchObject({ exp: expiresAt / 1000, accessExpiresAt: expiresAt, canChangePassword: false });
+    for (const response of [login.user, refreshed.user, await authService.recoverSessionUser(login.token)]) {
+      for (const key of ["SENHA", "ASTERISK_SENHA", "SENHAEMAILOPERADOR", "SIP_KEY", "API_KEY", "CRM_REVOGADO_ATE"])
+        expect(response).not.toHaveProperty(key);
+    }
+    vi.setSystemTime(expiresAt);
+    const expired = { code: "CRM_ACCESS_EXPIRED" };
+    await expect(authService.login("tenant-a", "operator", "secret")).rejects.toMatchObject(expired);
+    await expect(authService.recoverSessionUser(login.token)).rejects.toMatchObject(expired);
+    await expect(authService.recoverSessionData(refreshed.token)).rejects.toMatchObject(expired);
+    await expect(authService.refresh("tenant-a", refreshed.refreshToken!)).rejects.toMatchObject(expired);
+    await authService.revokeUserSessions("tenant-a", 42);
+    await expect(authService.refresh("tenant-a", refreshed.refreshToken!)).rejects.toMatchObject(expired);
+    await expect(authService.refresh("tenant-a", refreshed.refreshToken! + "x")).rejects.toThrow("invalid refresh token");
+    await expect(authService.recoverSessionDataForPresenceCleanup(refreshed.token)).resolves.toMatchObject({ userId: 42 });
+  });
+
+  it("allows renewal after the deadline was extended before expiry", async () => {
+    vi.useFakeTimers();
+    const expiresAt = Math.floor(Date.now() / 1000) * 1000 + 10_000;
+    vi.mocked(getOperatorAccess).mockResolvedValue({ ...access, expiresAt });
+    const login = await authService.login("tenant-a", "operator", "secret");
+    vi.mocked(getOperatorAccess).mockResolvedValue(access);
+    vi.setSystemTime(expiresAt);
+    await expect(authService.recoverSessionData(login.token)).rejects.toThrow("access token expired");
+    await expect(authService.refresh("tenant-a", login.refreshToken!)).resolves.toMatchObject({ accessExpiresAt: null });
+  });
+
+  it("rejects even rotated sessions and legacy tokens after a renewal or password change", async () => {
+    vi.useFakeTimers();
+    const login = await authService.login("tenant-a", "operator", "secret");
+    const legacy = jwt.sign({ instance: "tenant-a", userId: 42, sectorId: 7, role: "ADMIN", name: "Operator" },
+      process.env.JWT_SECRET_KEY!, { expiresIn: "7d" });
+    const revokedThrough = Math.floor(Date.now() / 1000);
+    vi.advanceTimersByTime(2000);
+    const rotated = await authService.refresh("tenant-a", login.refreshToken!);
+    vi.mocked(getOperatorAccess).mockResolvedValue({ ...access, revokedThrough });
+    for (const token of [legacy, login.token, rotated.token]) {
+      await expect(authService.recoverSessionData(token)).rejects.toMatchObject({ code: "CRM_ACCESS_REVOKED" });
+    }
+    await expect(authService.refresh("tenant-a", rotated.refreshToken!)).rejects.toMatchObject({ code: "CRM_ACCESS_REVOKED" });
+    const next = await authService.login("tenant-a", "operator", "secret");
+    await expect(authService.recoverSessionData(next.token)).resolves.toMatchObject({ userId: 42 });
+  });
+
+  it("rechecks credentials in the next second instead of backdating or rejecting a fresh login", async () => {
+    vi.useFakeTimers();
+    const revokedThrough = Math.floor(Date.now() / 1000);
+    vi.mocked(getOperatorAccess).mockResolvedValue({ ...access, revokedThrough });
+    const login = authService.login("tenant-a", "operator", "secret");
+    await vi.advanceTimersByTimeAsync(1001);
+    const session = await authService.recoverSessionData((await login).token);
+    expect(session.auth_time).toBe(revokedThrough + 1);
+    expect(vi.mocked(instancesService.executeQuery).mock.calls.filter(call => call[1].includes("WHERE LOGIN"))).toHaveLength(2);
+  });
+
+  it("treats a deactivated or missing account as revoked", async () => {
+    const login = await authService.login("tenant-a", "operator", "secret");
+    for (const status of [403, 404]) {
+      vi.mocked(getOperatorAccess).mockRejectedValueOnce(new CatalogError(status, "disabled", "disabled"));
+      await expect(authService.recoverSessionData(login.token)).rejects.toMatchObject({ code: "CRM_ACCESS_REVOKED" });
+    }
+  });
 	it("uses a refresh-session schema compatible with legacy MySQL timestamp rules", async () => {
 		await authService.login("tenant-legacy-mysql", "operator", "secret");
 
