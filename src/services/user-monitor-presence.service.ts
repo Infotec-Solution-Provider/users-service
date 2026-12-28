@@ -3,7 +3,7 @@ import instances from "./instances.service";
 import directoryCapabilities from "./user-directory-capabilities";
 import type { MonitoredUser } from "./user-monitor-scope.service";
 
-const HEARTBEAT_TIMEOUT_SECONDS = 90;
+export const HEARTBEAT_TIMEOUT_SECONDS = 90;
 const RETENTION_DAYS = 7;
 const CLEANUP_INTERVAL_MS = 60 * 60 * 1000;
 const ISO_FORMAT = "%Y-%m-%dT%H:%i:%sZ";

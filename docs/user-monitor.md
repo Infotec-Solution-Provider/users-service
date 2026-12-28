@@ -32,3 +32,11 @@ Os horários são UTC em ISO 8601. `connected` indica pelo menos uma aba recente
 ## Retenção e reversão
 
 A API consulta os últimos sete dias de observação. Se houver tráfego, cada ambiente remove periodicamente lotes de até 2.000 observações antigas por empresa. Ao desativar a coleta por um período longo, inclua `user_monitor_tabs` na limpeza prevista para o piloto com o namespace e o tenant explícitos. Desligar o flag interrompe o uso da API. As rotas e os consumidores de `online-sessions` continuam com a configuração existente.
+
+## Tempo logado nos indicadores pessoais
+
+O modal de telefonia consulta `GET /api/crm/session-presence` para obter `data.crmDay` e `data.seconds` da própria sessão. O total soma a presença observada do operador no dia civil do CRM e conta períodos simultâneos em várias abas uma vez. A janela de 90 segundos separa intervalos de presença. A contagem termina no último sinal confirmado.
+
+`POST /api/crm/session-presence` recebe o mesmo `tabId` usado pelo navegador para registrar os sinais. `DELETE /api/crm/session-presence` encerra explicitamente aquela aba. O usuário autenticado fornece a empresa, o operador e a sessão. A coleta exclui acessos por impersonação e funciona em empresas com a Monitoria administrativa desativada.
+
+Aplique `migrations/20261228_001_crm_session_presence.sql` nos bancos autorizados. Configure `CRM_SESSION_PRESENCE_STORAGE_NAMESPACE` com um identificador exclusivo do ambiente ou reutilize `USER_MONITOR_STORAGE_NAMESPACE` como fallback. Esse valor separa os dados quando dois ambientes compartilham um banco. A cobertura começa quando a coleta entra em funcionamento e os intervalos têm retenção de sete dias.
