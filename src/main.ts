@@ -8,6 +8,7 @@ import usersController from "./controllers/users.controller";
 import authController from "./controllers/auth.controller";
 import onlineSessionsController from "./controllers/online-sessions.controller";
 import { createUserMonitorRouter } from "./controllers/user-monitor.controller";
+import { createCrmSessionPresenceRouter } from "./controllers/crm-session-presence.controller";
 import webrtcRouter from "./controllers/webrtc.controller";
 import telephonyDirectoryRouter from "./controllers/telephony-directory.controller";
 import crmParameterSettingsRouter from "./controllers/crm-parameter-settings.controller";
@@ -43,6 +44,8 @@ app.use("/api", authController.router);
 app.use("/api", onlineSessionsController.router);
 const userMonitorRouter = createUserMonitorRouter();
 app.use("/api", userMonitorRouter);
+const crmSessionPresenceRouter = createCrmSessionPresenceRouter();
+app.use("/api", crmSessionPresenceRouter);
 app.use("/api", webrtcRouter);
 app.use("/api", telephonyDirectoryRouter);
 app.use("/api", crmParameterSettingsRouter);
@@ -73,6 +76,7 @@ logRoutes("/api", [
   authController.router,
   onlineSessionsController.router,
   userMonitorRouter,
+  crmSessionPresenceRouter,
 ]);
 
 const LISTEN_PORT = Number(process.env["LISTEN_PORT"]) || 8001;
